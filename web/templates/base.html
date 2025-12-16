@@ -1,25 +1,26 @@
 <!DOCTYPE html>
 <html lang="en" class="h-full">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}WordPress Engineer{% endblock %}</title>
-    
+
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
-    
+
     <!-- Font Awesome for icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    
+
     <!-- Custom CSS -->
     <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
-    
+
     <!-- Alpine.js for reactive components -->
     <script defer src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js"></script>
-    
+
     <!-- Chart.js for visualizations -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    
+
     <!-- Configure Tailwind -->
     <script>
         tailwind.config = {
@@ -78,23 +79,25 @@
         }
     </script>
 </head>
-<body class="h-full bg-gray-50 dark:bg-dark-900 text-gray-900 dark:text-gray-100 transition-colors duration-300" 
-      x-data="appData()" 
-      x-init="init()">
+
+<body class="h-full bg-gray-50 dark:bg-dark-900 text-gray-900 dark:text-gray-100 transition-colors duration-300"
+    x-data="appData()" x-init="init()">
 
     <!-- Navigation -->
-    <nav class="fixed top-0 z-50 w-full bg-white dark:bg-dark-800 border-b border-gray-200 dark:border-dark-700 shadow-sm">
+    <nav
+        class="fixed top-0 z-50 w-full bg-white dark:bg-dark-800 border-b border-gray-200 dark:border-dark-700 shadow-sm">
         <div class="px-3 py-3 lg:px-5 lg:pl-3">
             <div class="flex items-center justify-between">
                 <div class="flex items-center justify-start">
-                    <button @click="toggleSidebar()" 
-                            class="inline-flex items-center p-2 text-sm text-gray-500 rounded-lg sm:hidden hover:bg-gray-100 dark:hover:bg-dark-700 focus:outline-none focus:ring-2 focus:ring-gray-200 dark:focus:ring-dark-600"
-                            title="Toggle sidebar">
+                    <button @click="toggleSidebar()"
+                        class="inline-flex items-center p-2 text-sm text-gray-500 rounded-lg sm:hidden hover:bg-gray-100 dark:hover:bg-dark-700 focus:outline-none focus:ring-2 focus:ring-gray-200 dark:focus:ring-dark-600"
+                        title="Toggle sidebar">
                         <i class="fas fa-bars w-6 h-6"></i>
                     </button>
                     <a href="{{ url_for('index') }}" class="flex ml-2 md:mr-24">
                         <div class="flex items-center">
-                            <div class="w-8 h-8 bg-gradient-to-r from-blue-500 to-purple-600 rounded-lg flex items-center justify-center mr-3">
+                            <div
+                                class="w-8 h-8 bg-gradient-to-r from-blue-500 to-purple-600 rounded-lg flex items-center justify-center mr-3">
                                 <i class="fab fa-wordpress text-white text-lg"></i>
                             </div>
                             <span class="self-center text-xl font-semibold sm:text-2xl whitespace-nowrap">
@@ -103,43 +106,86 @@
                         </div>
                     </a>
                 </div>
-                
+
                 <div class="flex items-center space-x-4">
                     <!-- Theme Toggle -->
-                    <button @click="toggleDarkMode()" 
-                            class="p-2 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-dark-700 rounded-lg transition-colors"
-                            title="Toggle dark mode">
+                    <button @click="toggleDarkMode()"
+                        class="p-2 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-dark-700 rounded-lg transition-colors"
+                        title="Toggle dark mode">
                         <i x-show="!darkMode" class="fas fa-moon"></i>
                         <i x-show="darkMode" class="fas fa-sun"></i>
                     </button>
-                    
+
                     <!-- Notifications -->
-                    <button class="relative p-2 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-dark-700 rounded-lg transition-colors">
-                        <i class="fas fa-bell"></i>
-                        <span class="absolute top-0 right-0 inline-flex items-center justify-center w-3 h-3 text-xs font-bold text-white bg-red-500 rounded-full"></span>
-                    </button>
-                    
+                    <div class="relative" x-data="{ notificationsOpen: false }">
+                        <button @click="notificationsOpen = !notificationsOpen"
+                            class="relative p-2 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-dark-700 rounded-lg transition-colors"
+                            title="Notifications">
+                            <i class="fas fa-bell"></i>
+                            <span x-show="notifications.some(n => !n.read)"
+                                class="absolute top-0 right-0 inline-flex items-center justify-center w-3 h-3 text-xs font-bold text-white bg-red-500 rounded-full"></span>
+                        </button>
+                        <div x-show="notificationsOpen" @click.outside="notificationsOpen = false"
+                            x-transition:enter="transition ease-out duration-100"
+                            x-transition:enter-start="transform opacity-0 scale-95"
+                            x-transition:enter-end="transform opacity-100 scale-100"
+                            x-transition:leave="transition ease-in duration-75"
+                            x-transition:leave-start="transform opacity-100 scale-100"
+                            x-transition:leave-end="transform opacity-0 scale-95"
+                            class="absolute right-0 top-full mt-2 w-72 bg-white dark:bg-dark-700 rounded-md shadow-lg py-1 z-50 overflow-hidden">
+                            <h3
+                                class="px-4 py-2 text-sm font-semibold text-gray-800 dark:text-gray-100 border-b dark:border-dark-600">
+                                Notifications</h3>
+                            <template x-for="notification in notifications" :key="notification.id">
+                                <div :class="notification.read ? 'bg-gray-50 dark:bg-dark-800' : 'bg-blue-50 dark:bg-blue-900'"
+                                    class="flex items-start px-4 py-3 border-b dark:border-dark-600 last:border-b-0 cursor-pointer hover:bg-gray-100 dark:hover:bg-dark-600"
+                                    @click="notification.read = true; showNotification(notification.message, notification.type, 0)">
+                                    <div class="flex-shrink-0 pt-1">
+                                        <i :class="{
+                                            'fas fa-check-circle text-green-500': notification.type === 'success',
+                                            'fas fa-exclamation-circle text-red-500': notification.type === 'error',
+                                            'fas fa-exclamation-triangle text-yellow-500': notification.type === 'warning',
+                                            'fas fa-info-circle text-blue-500': notification.type === 'info'
+                                        }" class="w-4 h-4"></i>
+                                    </div>
+                                    <div class="ml-3 flex-1">
+                                        <p class="text-sm font-medium"
+                                            :class="notification.read ? 'text-gray-700 dark:text-gray-200' : 'text-gray-900 dark:text-white'"
+                                            x-text="notification.message"></p>
+                                        <p class="text-xs text-gray-500 dark:text-gray-400"
+                                            x-text="new Date(notification.timestamp).toLocaleString()"></p>
+                                    </div>
+                                </div>
+                            </template>
+                            <div x-show="notifications.length === 0"
+                                class="text-center py-4 text-sm text-gray-500 dark:text-gray-400">No new notifications
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- User Menu -->
                     <div class="flex items-center" x-data="{ open: false }">
-                        <button @click="open = !open" class="flex text-sm bg-gray-800 rounded-full focus:ring-4 focus:ring-gray-300 dark:focus:ring-gray-600">
-                            <img class="w-8 h-8 rounded-full" src="https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=32&h=32&fit=crop&crop=face" alt="user photo">
+                        <button @click="open = !open"
+                            class="flex text-sm bg-gray-800 rounded-full focus:ring-4 focus:ring-gray-300 dark:focus:ring-gray-600">
+                            <img class="w-8 h-8 rounded-full"
+                                src="https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=32&h=32&fit=crop&crop=face"
+                                alt="user photo">
                         </button>
-                        <div x-show="open" @click.outside="open = false" 
-                             x-transition:enter="transition ease-out duration-100"
-                             x-transition:enter-start="transform opacity-0 scale-95"
-                             x-transition:enter-end="transform opacity-100 scale-100"
-                             x-transition:leave="transition ease-in duration-75"
-                             x-transition:leave-start="transform opacity-100 scale-100"
-                             x-transition:leave-end="transform opacity-0 scale-95"
-                             class="absolute right-0 top-full mt-2 w-48 bg-white dark:bg-dark-700 rounded-md shadow-lg py-1 z-50">
-                            <a href="#" class="block px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-dark-600">
+                        <div x-show="open" @click.outside="open = false"
+                            x-transition:enter="transition ease-out duration-100"
+                            x-transition:enter-start="transform opacity-0 scale-95"
+                            x-transition:enter-end="transform opacity-100 scale-100"
+                            x-transition:leave="transition ease-in duration-75"
+                            x-transition:leave-start="transform opacity-100 scale-100"
+                            x-transition:leave-end="transform opacity-0 scale-95"
+                            class="absolute right-0 top-full mt-2 w-48 bg-white dark:bg-dark-700 rounded-md shadow-lg py-1 z-50">
+                            <a href="#" @click.prevent="switchTab('profile')"
+                                class="block px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-dark-600">
                                 <i class="fas fa-user mr-2"></i>Profile
                             </a>
-                            <a href="#" class="block px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-dark-600">
+                            <a href="#" @click.prevent="switchTab('settings')"
+                                class="block px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-dark-600">
                                 <i class="fas fa-cog mr-2"></i>Settings
-                            </a>
-                            <a href="#" class="block px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-dark-600">
-                                <i class="fas fa-sign-out-alt mr-2"></i>Sign out
                             </a>
                         </div>
                     </div>
@@ -150,182 +196,1434 @@
 
     <!-- Sidebar -->
     <aside :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full'"
-           class="fixed top-0 left-0 z-40 w-64 h-screen pt-20 transition-transform bg-white dark:bg-dark-800 border-r border-gray-200 dark:border-dark-700 sm:translate-x-0">
+        class="fixed top-0 left-0 z-40 w-64 h-screen pt-20 transition-transform bg-white dark:bg-dark-800 border-r border-gray-200 dark:border-dark-700 sm:translate-x-0">
         <div class="h-full px-3 pb-4 overflow-y-auto">
             <ul class="space-y-2 font-medium">
                 <!-- Dashboard -->
                 <li>
                     <a href="#" @click.prevent="switchTab('dashboard')"
-                       :class="activeTab === 'dashboard' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
-                       class="flex items-center p-2 rounded-lg group transition-colors">
+                        :class="activeTab === 'dashboard' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
+                        class="flex items-center p-2 rounded-lg group transition-colors">
                         <i class="fas fa-tachometer-alt w-5 h-5"></i>
                         <span class="ml-3">Dashboard</span>
                     </a>
                 </li>
-                
+                <!-- Profile -->
+                <li>
+                    <a href="#" @click.prevent="switchTab('profile')"
+                        :class="activeTab === 'profile' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
+                        class="flex items-center p-2 rounded-lg group transition-colors">
+                        <i class="fas fa-user w-5 h-5"></i>
+                        <span class="ml-3">Profile</span>
+                    </a>
+                </li>
                 <!-- WordPress Development -->
                 <li>
                     <a href="#" @click.prevent="switchTab('wordpress')"
-                       :class="activeTab === 'wordpress' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
-                       class="flex items-center p-2 rounded-lg group transition-colors">
+                        :class="activeTab === 'wordpress' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
+                        class="flex items-center p-2 rounded-lg group transition-colors">
                         <i class="fab fa-wordpress w-5 h-5"></i>
                         <span class="ml-3">WordPress Dev</span>
                     </a>
                 </li>
-                
+
+                <!-- Chat Interface -->
+                <li>
+                    <a href="#" @click.prevent="switchTab('chat')"
+                        :class="activeTab === 'chat' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
+                        class="flex items-center p-2 rounded-lg group transition-colors">
+                        <i class="fas fa-comments w-5 h-5"></i>
+                        <span class="ml-3">Chat with Mike</span>
+                        <span x-show="chatIntegrationAvailable"
+                            class="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+                            AI
+                        </span>
+                    </a>
+                </li>
+
                 <!-- Code Generator -->
                 <li>
                     <a href="#" @click.prevent="switchTab('generator')"
-                       :class="activeTab === 'generator' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
-                       class="flex items-center p-2 rounded-lg group transition-colors">
+                        :class="activeTab === 'generator' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
+                        class="flex items-center p-2 rounded-lg group transition-colors">
                         <i class="fas fa-code w-5 h-5"></i>
                         <span class="ml-3">Code Generator</span>
                     </a>
                 </li>
-                
+
                 <!-- File Manager -->
                 <li>
                     <a href="#" @click.prevent="switchTab('files')"
-                       :class="activeTab === 'files' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
-                       class="flex items-center p-2 rounded-lg group transition-colors">
+                        :class="activeTab === 'files' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
+                        class="flex items-center p-2 rounded-lg group transition-colors">
                         <i class="fas fa-folder w-5 h-5"></i>
                         <span class="ml-3">File Manager</span>
                     </a>
                 </li>
-                
+
+                <!-- Code Validator -->
+                <li>
+                    <a href="#" @click.prevent="switchTab('validator')"
+                        :class="activeTab === 'validator' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
+                        class="flex items-center p-2 rounded-lg group transition-colors">
+                        <i class="fas fa-check-circle w-5 h-5"></i>
+                        <span class="ml-3">Code Validator</span>
+                    </a>
+                </li>
+
                 <!-- Terminal -->
                 <li>
                     <a href="#" @click.prevent="switchTab('terminal')"
-                       :class="activeTab === 'terminal' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
-                       class="flex items-center p-2 rounded-lg group transition-colors">
+                        :class="activeTab === 'terminal' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
+                        class="flex items-center p-2 rounded-lg group transition-colors">
                         <i class="fas fa-terminal w-5 h-5"></i>
                         <span class="ml-3">Terminal</span>
                     </a>
                 </li>
-                
+
                 <!-- Analytics -->
                 <li>
                     <a href="#" @click.prevent="switchTab('analytics')"
-                       :class="activeTab === 'analytics' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
-                       class="flex items-center p-2 rounded-lg group transition-colors">
+                        :class="activeTab === 'analytics' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
+                        class="flex items-center p-2 rounded-lg group transition-colors">
                         <i class="fas fa-chart-bar w-5 h-5"></i>
                         <span class="ml-3">Analytics</span>
                     </a>
                 </li>
-                
+
+                <!-- Knowledgebase -->
+                <li>
+                    <a href="#" @click.prevent="switchTab('knowledgebase')"
+                        :class="activeTab === 'knowledgebase' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
+                        class="flex items-center p-2 rounded-lg group transition-colors">
+                        <i class="fas fa-book w-5 h-5"></i>
+                        <span class="ml-3">Knowledgebase</span>
+                        <span x-show="ragDatabaseAvailable"
+                            class="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
+                            RAG
+                        </span>
+                    </a>
+                </li>
+
                 <!-- Settings -->
                 <li>
                     <a href="#" @click.prevent="switchTab('settings')"
-                       :class="activeTab === 'settings' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
-                       class="flex items-center p-2 rounded-lg group transition-colors">
+                        :class="activeTab === 'settings' ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-200' : 'text-gray-900 dark:text-white hover:bg-gray-100 dark:hover:bg-dark-700'"
+                        class="flex items-center p-2 rounded-lg group transition-colors">
                         <i class="fas fa-cog w-5 h-5"></i>
                         <span class="ml-3">Settings</span>
                     </a>
                 </li>
             </ul>
         </div>
-    </aside>
-
-    <!-- Main Content -->
+    </aside> <!-- Main Content -->
     <div class="p-4 sm:ml-64">
         <div class="p-4 border-2 border-gray-200 dark:border-dark-600 border-dashed rounded-lg mt-14">
             {% block content %}{% endblock %}
         </div>
     </div>
 
+    <!-- Notification System -->
+    <div class="fixed top-16 right-4 z-50 space-y-2">
+        <template x-for="notification in notifications.filter(n => n.visible)" :key="notification.id">
+            <div x-show="notification.visible" @mouseenter="notification.paused = true"
+                @mouseleave="notification.paused = false" x-transition:enter="transition ease-out duration-300"
+                x-transition:enter-start="opacity-0 transform translate-x-full"
+                x-transition:enter-end="opacity-100 transform translate-x-0"
+                x-transition:leave="transition ease-in duration-300"
+                x-transition:leave-start="opacity-100 transform translate-x-0"
+                x-transition:leave-end="opacity-0 transform translate-x-full" :class="{
+                     'bg-green-100 border-green-400 text-green-700 dark:bg-green-800 dark:border-green-600 dark:text-green-100': notification.type === 'success',
+                     'bg-red-100 border-red-400 text-red-700 dark:bg-red-800 dark:border-red-600 dark:text-red-100': notification.type === 'error',
+                     'bg-yellow-100 border-yellow-400 text-yellow-700 dark:bg-yellow-800 dark:border-yellow-600 dark:text-yellow-100': notification.type === 'warning',
+                     'bg-blue-100 border-blue-400 text-blue-700 dark:bg-blue-800 dark:border-blue-600 dark:text-blue-100': notification.type === 'info'
+                 }" class="max-w-sm w-full shadow-lg rounded-lg pointer-events-auto border-l-4">
+                <div class="p-4">
+                    <div class="flex items-start">
+                        <div class="flex-shrink-0">
+                            <i :class="{
+                                'fas fa-check-circle': notification.type === 'success',
+                                'fas fa-times-circle': notification.type === 'error',
+                                'fas fa-exclamation-triangle': notification.type === 'warning',
+                                'fas fa-info-circle': notification.type === 'info'
+                            }" class="w-5 h-5"></i>
+                        </div>
+                        <div class="ml-3 w-0 flex-1">
+                            <p class="text-sm font-medium" x-text="notification.message"></p>
+                        </div>
+                        <div class="ml-4 flex-shrink-0 flex">
+                            <button @click="removeNotification(notification.id)"
+                                class="inline-flex text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 focus:outline-none">
+                                <i class="fas fa-times w-4 h-4"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </template>
+    </div>
+
     <!-- Custom JavaScript -->
-    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
-    
+    <!-- Custom JavaScript -->
+    <!-- Temporarily disabled to test Alpine.js -->
+    <!-- <script src="{{ url_for('static', filename='js/main_compatible.js') }}"></script> -->
+
     <!-- Alpine.js Data Initialization -->
     <script>
         function appData() {
             return {
+                // Core state
                 darkMode: localStorage.getItem('darkMode') === 'true' || false,
-                sidebarOpen: window.innerWidth >= 640,
+                sidebarOpen: window.innerWidth >= 1024,
                 activeTab: 'dashboard',
-                
+
+                // Integration status
+                aiIntegrationAvailable: false,
+                chatIntegrationAvailable: false,
+                ragDatabaseAvailable: false,
+
                 // Form data
                 pluginData: {
                     description: '',
                     name: '',
-                    complexity: 'intermediate'
+                    complexity: 'intermediate',
+                    isGenerating: false,
+                    result: null
                 },
                 themeData: {
                     description: '',
                     name: '',
-                    style: 'modern'
+                    style: 'modern',
+                    isGenerating: false,
+                    result: null
                 },
-                terminalCommand: '',
-                terminalOutput: '',
-                
-                // Toggle methods
+                validatorData: {
+                    code: '',
+                    codeType: 'php',
+                    results: null,
+                    isValidating: false
+                },
+
+                // Security scan data
+                securityData: {
+                    path: 'C:\\xampp\\htdocs\\wordpress',
+                    isScanning: false,
+                    results: null
+                },
+
+                // Database optimization data
+                databaseData: {
+                    host: 'localhost',
+                    user: 'wordpress',
+                    password: '',
+                    database: 'wordpress',
+                    isOptimizing: false,
+                    results: null
+                },
+
+                // Terminal
+                terminalData: {
+                    command: '',
+                    output: '',
+                    history: [],
+                    historyIndex: -1,
+                    isExecuting: false,
+
+                    historyUp() {
+                        if (this.historyIndex > 0) {
+                            this.historyIndex--;
+                            this.command = this.history[this.historyIndex];
+                        }
+                    },
+
+                    historyDown() {
+                        if (this.historyIndex < this.history.length - 1) {
+                            this.historyIndex++;
+                            this.command = this.history[this.historyIndex];
+                        } else {
+                            this.historyIndex = this.history.length;
+                            this.command = '';
+                        }
+                    }
+                },
+
+                // Chat data
+                chatData: {
+                    messages: [],
+                    currentSessionId: null,
+                    isRecording: false,
+                    isLoading: false,
+                    newMessage: '',
+                    uploadedImages: [],
+                    isTyping: false
+                },
+
+                // File manager
+                fileManager: {
+                    currentPath: '/',
+                    files: [],
+                    selectedFiles: [],
+                    isLoading: false,
+                    currentFile: null,
+                    fileContent: '',
+                    isSaving: false,
+
+                    async navigate(path) {
+                        this.loadFiles(path);
+                    },
+
+                    async readFile(path) {
+                        this.currentFile = path;
+                        try {
+                            const response = await fetch(`/api/files/read?path=${encodeURIComponent(path)}`);
+                            const result = await response.json();
+                            if (result.status === 'success') {
+                                this.fileContent = result.content;
+                            } else {
+                                this.showNotification('Error reading file: ' + (result.error || 'Unknown error'), 'error');
+                            }
+                        } catch (error) {
+                            this.showNotification('Error reading file: ' + error.message, 'error');
+                        }
+                    },
+
+                    async saveFile() {
+                        if (!this.currentFile) {
+                            this.showNotification('No file selected to save', 'error');
+                            return;
+                        }
+                        this.isSaving = true;
+                        try {
+                            const response = await fetch('/api/files/write', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    path: this.currentFile,
+                                    content: this.fileContent
+                                })
+                            });
+                            const result = await response.json();
+                            if (result.status === 'success') {
+                                this.showNotification('File saved successfully!', 'success');
+                            } else {
+                                this.showNotification('Error saving file: ' + (result.error || 'Unknown error'), 'error');
+                            }
+                        } catch (error) {
+                            this.showNotification('Error saving file: ' + error.message, 'error');
+                        } finally {
+                            this.isSaving = false;
+                        }
+                    },
+
+                    downloadFile() {
+                        if (!this.currentFile) {
+                            this.showNotification('No file selected to download', 'error');
+                            return;
+                        }
+                        const blob = new Blob([this.fileContent], { type: 'text/plain' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = this.currentFile.split('/').pop();
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                        URL.revokeObjectURL(url);
+                    }
+                },
+
+                // Analytics
+                analytics: {
+                    stats: {
+                        lines_of_code: 0,
+                        projects: 0,
+                        plugins: 0,
+                        themes: 0,
+                        security_score: 0,
+                        performance_score: 0,
+                        activity: [],
+                        recent_projects: [],
+                        languages: {}
+                    },
+                    activityData: [],
+                    performanceData: [],
+                    isLoading: false,
+                    chart: null
+                },
+
+                // Knowledgebase (RAG) data
+                knowledgebase: {
+                    stats: null,
+                    searchQuery: '',
+                    searchResults: [],
+                    isSearching: false,
+                    isLoading: false,
+                    // Add document form
+                    newDocument: {
+                        title: '',
+                        content: '',
+                        category: 'general',
+                        tags: '',
+                        source: ''
+                    },
+                    isAddingDocument: false,
+                    // Add snippet form
+                    newSnippet: {
+                        title: '',
+                        code: '',
+                        language: 'php',
+                        description: '',
+                        tags: ''
+                    },
+                    isAddingSnippet: false,
+                    // Import/Export
+                    importPath: '',
+                    isImporting: false,
+                    isExporting: false,
+                    isBackingUp: false,
+                    isRebuildingEmbeddings: false,
+                    activeKbTab: 'search'
+                },
+
+                // Profile data
+                profile: {
+                    username: localStorage.getItem('wp_profile_username') || 'Developer',
+                    email: localStorage.getItem('wp_profile_email') || 'developer@example.com',
+                    role: localStorage.getItem('wp_profile_role') || 'WordPress Developer',
+                    bio: localStorage.getItem('wp_profile_bio') || 'Passionate WordPress developer focused on building quality plugins and themes.',
+                    avatar: localStorage.getItem('wp_profile_avatar') || 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=128&h=128&fit=crop&crop=face',
+                    skills: JSON.parse(localStorage.getItem('wp_profile_skills') || '["PHP", "JavaScript", "WordPress", "MySQL"]'),
+                    wpExperience: localStorage.getItem('wp_profile_wp_experience') || '3',
+                    preferredEditor: localStorage.getItem('wp_profile_editor') || 'vscode',
+                    github: localStorage.getItem('wp_profile_github') || '',
+                    website: localStorage.getItem('wp_profile_website') || '',
+                    isSaving: false,
+                    newSkill: '',
+                    // Avatar upload states
+                    isUploadingAvatar: false,
+                    isDragging: false,
+                    uploadMessage: '',
+                    uploadSuccess: false,
+                    avatarUrlInput: ''
+                },
+
+                // Settings data
+                settings: {
+                    aiProvider: localStorage.getItem('wp_settings_ai_provider') || 'anthropic',
+                    apiKey: localStorage.getItem('wp_settings_api_key') || '',
+                    openaiKey: localStorage.getItem('wp_settings_openai_key') || '',
+                    anthropicKey: localStorage.getItem('wp_settings_anthropic_key') || '',
+                    autoSave: localStorage.getItem('wp_settings_auto_save') === 'true',
+                    codeTheme: localStorage.getItem('wp_settings_code_theme') || 'monokai',
+                    fontSize: localStorage.getItem('wp_settings_font_size') || '14',
+                    wpPath: localStorage.getItem('wp_settings_wp_path') || 'C:\\xampp\\htdocs\\wordpress',
+                    dbHost: localStorage.getItem('wp_settings_db_host') || 'localhost',
+                    dbName: localStorage.getItem('wp_settings_db_name') || 'wordpress',
+                    dbUser: localStorage.getItem('wp_settings_db_user') || 'root',
+                    isSaving: false
+                },
+
+                // Notification system
+                notifications: [],
+                notificationsEnabled: localStorage.getItem('notificationsEnabled') === 'true',
+
+                // Methods
+
+                // Core UI methods
                 toggleDarkMode() {
                     this.darkMode = !this.darkMode;
                 },
-                
+
                 toggleSidebar() {
                     this.sidebarOpen = !this.sidebarOpen;
                 },
-                
-                // Tab switching
+
                 switchTab(tab) {
                     this.activeTab = tab;
                     console.log('Switched to tab:', tab);
+
+                    // Load tab-specific data
+                    this.loadTabData(tab);
                 },
-                
-                // Form submissions
+
+                loadTabData(tab) {
+                    switch (tab) {
+                        case 'chat':
+                            if (!this.chatData.currentSessionId && this.chatIntegrationAvailable) {
+                                this.startChatSession();
+                            }
+                            break;
+                        case 'files':
+                            this.loadFiles();
+                            break;
+                        case 'analytics':
+                            this.loadAnalytics();
+                            break;
+                        case 'knowledgebase':
+                            if (this.ragDatabaseAvailable && !this.knowledgebase.stats) {
+                                this.loadKnowledgebaseStats();
+                            }
+                            break;
+                    }
+                },
+
+                // Notification methods
+                showNotification(message, type = 'info', duration = 5000) {
+                    if (!this.notificationsEnabled) {
+                        console.log('Notifications are disabled. Message:', message);
+                        return;
+                    }
+                    const notification = {
+                        id: Date.now(),
+                        message,
+                        type,
+                        read: false, // New notifications are unread by default
+                        timestamp: Date.now(),
+                        visible: true
+                    };
+
+                    this.notifications.unshift(notification); // Add to the beginning
+
+                    if (duration > 0) {
+                        setTimeout(() => {
+                            this.removeNotification(notification.id);
+                        }, duration);
+                    }
+                },
+
+                removeNotification(id) {
+                    const index = this.notifications.findIndex(n => n.id === id);
+                    if (index > -1) {
+                        this.notifications.splice(index, 1);
+                    }
+                },
+
+                toggleNotifications() {
+                    this.notificationsEnabled = !this.notificationsEnabled;
+                    localStorage.setItem('notificationsEnabled', this.notificationsEnabled);
+                    this.showNotification(`Notifications ${this.notificationsEnabled ? 'enabled' : 'disabled'}`, 'info');
+                },
+
+                // Plugin Generation
                 async generatePlugin() {
-                    console.log('Generating plugin:', this.pluginData);
+                    if (!this.pluginData.name || !this.pluginData.description) {
+                        this.showNotification('Please fill in all required fields', 'error');
+                        return;
+                    }
+
+                    this.pluginData.isGenerating = true;
+                    this.showNotification('Generating plugin...', 'info');
+
                     try {
                         const response = await fetch('/api/generate/plugin', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify(this.pluginData)
+                            body: JSON.stringify({
+                                description: this.pluginData.description,
+                                name: this.pluginData.name,
+                                complexity: this.pluginData.complexity
+                            })
                         });
+
                         const result = await response.json();
-                        console.log('Plugin generated:', result);
-                        alert('Plugin generated successfully!');
+
+                        if (result.status === 'success') {
+                            this.pluginData.result = result;
+                            this.showNotification('Plugin generated successfully!', 'success');
+                        } else {
+                            this.showNotification('Error generating plugin: ' + (result.error || 'Unknown error'), 'error');
+                        }
                     } catch (error) {
                         console.error('Error:', error);
-                        alert('Error generating plugin: ' + error.message);
+                        this.showNotification('Error generating plugin: ' + error.message, 'error');
+                    } finally {
+                        this.pluginData.isGenerating = false;
                     }
                 },
-                
+
+                // Theme Generation
                 async generateTheme() {
-                    console.log('Generating theme:', this.themeData);
+                    if (!this.themeData.name || !this.themeData.description) {
+                        this.showNotification('Please fill in all required fields', 'error');
+                        return;
+                    }
+
+                    this.themeData.isGenerating = true;
+                    this.showNotification('Generating theme...', 'info');
+
                     try {
                         const response = await fetch('/api/generate/theme', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify(this.themeData)
+                            body: JSON.stringify({
+                                description: this.themeData.description,
+                                name: this.themeData.name,
+                                style: this.themeData.style
+                            })
                         });
+
                         const result = await response.json();
-                        console.log('Theme generated:', result);
-                        alert('Theme generated successfully!');
+
+                        if (result.status === 'success') {
+                            this.themeData.result = result;
+                            this.showNotification('Theme generated successfully!', 'success');
+                        } else {
+                            this.showNotification('Error generating theme: ' + (result.error || 'Unknown error'), 'error');
+                        }
                     } catch (error) {
                         console.error('Error:', error);
-                        alert('Error generating theme: ' + error.message);
+                        this.showNotification('Error generating theme: ' + error.message, 'error');
+                    } finally {
+                        this.themeData.isGenerating = false;
                     }
                 },
-                
+
+                // Code Validation
+                async validateCode() {
+                    if (!this.validatorData.code.trim()) {
+                        this.showNotification('Please enter some code to validate', 'error');
+                        return;
+                    }
+
+                    this.validatorData.isValidating = true;
+                    this.showNotification('Validating code...', 'info');
+
+                    try {
+                        const response = await fetch('/api/code/validate', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                code: this.validatorData.code,
+                                type: this.validatorData.codeType
+                            })
+                        });
+
+                        const result = await response.json();
+
+                        if (result.status === 'success') {
+                            this.validatorData.results = {
+                                score: result.validation_results?.score || result.score,
+                                issues: result.validation_results?.issues || [],
+                                suggestions: result.validation_results?.suggestions || result.suggestions,
+                                codeQuality: result.validation_results?.code_quality || result.code_quality,
+                                aiAnalysis: result.validation_results?.ai_analysis
+                            };
+                            this.showNotification('Code validation completed!', 'success');
+                        } else {
+                            this.showNotification('Error validating code: ' + (result.error || 'Unknown error'), 'error');
+                        }
+                    } catch (error) {
+                        console.error('Error:', error);
+                        this.showNotification('Error validating code: ' + error.message, 'error');
+                    } finally {
+                        this.validatorData.isValidating = false;
+                    }
+                },
+
+                // Security Scan
+                async runSecurityScan() {
+                    this.securityData.isScanning = true;
+                    this.showNotification('Starting security scan...', 'info');
+
+                    try {
+                        const response = await fetch('/api/security/scan', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                path: this.securityData.path
+                            })
+                        });
+
+                        const result = await response.json();
+
+                        if (result.status === 'success') {
+                            this.securityData.results = result.scan_results;
+                            this.showNotification('Security scan completed!', 'success');
+                        } else {
+                            this.showNotification('Error running security scan: ' + (result.error || 'Unknown error'), 'error');
+                        }
+                    } catch (error) {
+                        console.error('Error:', error);
+                        this.showNotification('Error running security scan: ' + error.message, 'error');
+                    } finally {
+                        this.securityData.isScanning = false;
+                    }
+                },
+
+                // Database Optimization
+                async optimizeDatabase() {
+                    this.databaseData.isOptimizing = true;
+                    this.showNotification('Optimizing database...', 'info');
+
+                    try {
+                        const response = await fetch('/api/database/optimize', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                host: this.databaseData.host,
+                                user: this.databaseData.user,
+                                password: this.databaseData.password,
+                                database: this.databaseData.database
+                            })
+                        });
+
+                        const result = await response.json();
+
+                        if (result.status === 'success') {
+                            this.databaseData.results = result.optimization_results;
+                            this.showNotification('Database optimization completed!', 'success');
+                        } else {
+                            this.showNotification('Error optimizing database: ' + (result.error || 'Unknown error'), 'error');
+                        }
+                    } catch (error) {
+                        console.error('Error:', error);
+                        this.showNotification('Error optimizing database: ' + error.message, 'error');
+                    } finally {
+                        this.databaseData.isOptimizing = false;
+                    }
+                },
+
+                // Terminal Operations
                 async executeCommand() {
-                    console.log('Executing command:', this.terminalCommand);
+                    if (!this.terminalData.command.trim()) {
+                        return;
+                    }
+
+                    const commandToExecute = this.terminalData.command;
+                    this.terminalData.history.push(commandToExecute);
+                    this.terminalData.historyIndex = this.terminalData.history.length;
+                    this.terminalData.isExecuting = true;
+                    this.terminalData.output += `\n<span class="text-blue-400">wordpress@engineer:~$</span> ${commandToExecute}`;
+
                     try {
                         const response = await fetch('/api/terminal/execute', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ command: this.terminalCommand })
+                            body: JSON.stringify({
+                                command: commandToExecute
+                            })
                         });
+
                         const result = await response.json();
-                        this.terminalOutput = result.output || result.error || 'Command executed';
-                        console.log('Command result:', result);
+
+                        if (result.output) {
+                            this.terminalData.output += `\n${result.output}`;
+                        }
+                        if (result.error) {
+                            this.terminalData.output += `\n<span class="text-red-400">${result.error}</span>`;
+                        }
+
                     } catch (error) {
-                        console.error('Error:', error);
-                        this.terminalOutput = 'Error: ' + error.message;
+                        this.terminalData.output += `\n<span class="text-red-400">Error: ${error.message}</span>`;
+                    } finally {
+                        this.terminalData.command = '';
+                        this.terminalData.isExecuting = false;
+                        this.$nextTick(() => {
+                            this.$refs.terminal.scrollTop = this.$refs.terminal.scrollHeight;
+                        });
                     }
                 },
-                
-                init() {
+
+                // Chat Integration
+                async loadChatStatus() {
+                    try {
+                        const response = await fetch('/api/status');
+                        const status = await response.json();
+
+                        this.aiIntegrationAvailable = status.ai_integration?.available || false;
+                        this.chatIntegrationAvailable = status.chat_integration?.available || false;
+                        this.ragDatabaseAvailable = status.rag_database?.available || false;
+
+                        console.log('Integration status loaded:', {
+                            ai: this.aiIntegrationAvailable,
+                            chat: this.chatIntegrationAvailable,
+                            rag: this.ragDatabaseAvailable
+                        });
+                    } catch (error) {
+                        console.error('Error loading integration status:', error);
+                        this.showNotification('Could not load integration status', 'warning');
+                    }
+                },
+
+                async startChatSession() {
+                    if (!this.chatIntegrationAvailable) {
+                        this.showNotification('Chat integration not available', 'error');
+                        return;
+                    }
+
+                    try {
+                        const response = await fetch('/api/chat/start', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                session_id: `session_${Date.now()}`
+                            })
+                        });
+
+                        const result = await response.json();
+
+                        if (result.status === 'success') {
+                            this.chatData.currentSessionId = result.session_id;
+                            this.showNotification('Chat session started!', 'success');
+                        } else {
+                            this.showNotification('Error starting chat: ' + (result.error || result.message), 'error');
+                        }
+                    } catch (error) {
+                        console.error('Error starting chat:', error);
+                        this.showNotification('Error starting chat: ' + error.message, 'error');
+                    }
+                },
+
+                async sendChatMessage() {
+                    if ((!this.chatData.newMessage.trim() && this.chatData.uploadedImages.length === 0) || !this.chatData.currentSessionId) {
+                        return;
+                    }
+
+                    const messageContent = this.chatData.newMessage;
+                    const imagesToSend = [...this.chatData.uploadedImages];
+
+                    // Add user message to chat UI
+                    this.chatData.messages.push({
+                        role: 'user',
+                        content: messageContent,
+                        images: imagesToSend,
+                        timestamp: Date.now()
+                    });
+
+                    // Clear inputs
+                    this.chatData.newMessage = '';
+                    this.chatData.uploadedImages = [];
+
+                    this.chatData.isLoading = true;
+
+                    try {
+                        const response = await fetch('/api/chat/message', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                session_id: this.chatData.currentSessionId,
+                                message: messageContent,
+                                // Assuming the backend handles the image paths from a previous upload step
+                                // This part of the logic might need adjustment based on the exact implementation
+                                image_path: imagesToSend.length > 0 ? imagesToSend[0].path : null
+                            })
+                        });
+
+                        const result = await response.json();
+                        if (result.status === 'success') {
+                            this.chatData.messages.push({
+                                role: 'assistant',
+                                content: result.response,
+                                timestamp: Date.now()
+                            });
+                        } else {
+                            this.showNotification('Error sending message: ' + (result.error || result.message), 'error');
+                        }
+                    } catch (error) {
+                        console.error('Error sending message:', error);
+                        this.showNotification('Error sending message: ' + error.message, 'error');
+                    } finally {
+                        this.chatData.isLoading = false;
+                        this.$nextTick(() => {
+                            this.$refs.chatArea.scrollTop = this.$refs.chatArea.scrollHeight;
+                        });
+                    }
+                },
+
+                async clearChatSession() {
+                    if (!this.chatData.currentSessionId) return;
+
+                    try {
+                        const response = await fetch('/api/chat/clear', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                session_id: this.chatData.currentSessionId
+                            })
+                        });
+
+                        const result = await response.json();
+
+                        if (result.status === 'success') {
+                            this.chatData.messages = [];
+                            this.chatData.currentSessionId = null;
+                            this.chatData.uploadedImages = [];
+                            this.showNotification('Chat session cleared!', 'success');
+                        } else {
+                            this.showNotification('Error clearing session: ' + (result.error || result.message), 'error');
+                        }
+                    } catch (error) {
+                        console.error('Error clearing chat session:', error);
+                        this.showNotification('Error clearing session: ' + error.message, 'error');
+                    }
+                },
+
+                // Voice Integration
+                async startVoiceRecording() {
+                    if (!this.chatIntegrationAvailable) {
+                        this.showNotification('Voice input requires chat integration', 'error');
+                        return;
+                    }
+
+                    this.chatData.isRecording = !this.chatData.isRecording;
+
+                    if (this.chatData.isRecording) {
+                        this.showNotification('Voice recording started...', 'info');
+                        // Implement actual voice recording
+                    } else {
+                        this.showNotification('Voice recording stopped', 'info');
+                        // Process recorded voice
+                    }
+                },
+
+                // Image Upload for Chat
+                async uploadImageForChat(event) {
+                    const files = Array.from(event.target.files);
+
+                    for (const file of files) {
+                        if (file.type.startsWith('image/')) {
+                            const formData = new FormData();
+                            formData.append('file', file);
+                            formData.append('session_id', this.chatData.currentSessionId || 'temp');
+
+                            try {
+                                const response = await fetch('/api/chat/upload', {
+                                    method: 'POST',
+                                    body: formData
+                                });
+
+                                const result = await response.json();
+
+                                if (result.status === 'success') {
+                                    this.chatData.uploadedImages.push({
+                                        name: result.filename,
+                                        path: result.path,
+                                        url: URL.createObjectURL(file)
+                                    });
+                                    this.showNotification('Image uploaded successfully!', 'success');
+                                } else {
+                                    this.showNotification('Error uploading image: ' + (result.error || 'Unknown error'), 'error');
+                                }
+                            } catch (error) {
+                                console.error('Error uploading image:', error);
+                                this.showNotification('Error uploading image: ' + error.message, 'error');
+                            }
+                        }
+                    }
+                },
+
+                // Remove uploaded image from chat
+                removeUploadedImage(index) {
+                    this.chatData.uploadedImages.splice(index, 1);
+                },
+
+                // File Management
+                async loadFiles(path = '/') {
+                    this.fileManager.isLoading = true;
+
+                    try {
+                        const response = await fetch(`/api/files/list?path=${encodeURIComponent(path)}`);
+                        const result = await response.json();
+
+                        if (result.status === 'success') {
+                            this.fileManager.files = result.files;
+                            this.fileManager.currentPath = result.path;
+                        } else {
+                            this.showNotification('Error loading files: ' + (result.error || 'Unknown error'), 'error');
+                        }
+                    } catch (error) {
+                        console.error('Error loading files:', error);
+                        this.showNotification('Error loading files: ' + error.message, 'error');
+                    } finally {
+                        this.fileManager.isLoading = false;
+                    }
+                },
+
+                // Analytics with Chart.js
+                async loadAnalytics() {
+                    this.analytics.isLoading = true;
+
+                    try {
+                        const response = await fetch('/api/analytics/stats');
+                        const result = await response.json();
+
+                        if (result.status === 'success') {
+                            this.analytics.stats = result.stats;
+                            this.analytics.activityData = result.stats.activity || [];
+                            this.analytics.performanceData = result.stats.languages || {};
+
+                            // Render chart after data is loaded
+                            this.$nextTick(() => {
+                                this.renderActivityChart();
+                            });
+                        } else {
+                            this.showNotification('Error loading analytics: ' + (result.error || 'Unknown error'), 'error');
+                        }
+                    } catch (error) {
+                        console.error('Error loading analytics:', error);
+                        this.showNotification('Error loading analytics: ' + error.message, 'error');
+                    } finally {
+                        this.analytics.isLoading = false;
+                    }
+                },
+
+                renderActivityChart() {
+                    const ctx = document.getElementById('developmentChart');
+                    if (!ctx) return;
+
+                    // Destroy existing chart if it exists
+                    if (this.analytics.chart) {
+                        this.analytics.chart.destroy();
+                    }
+
+                    // Prepare data for the chart
+                    const activityData = this.analytics.activityData.length > 0
+                        ? this.analytics.activityData
+                        : this.generateSampleActivityData();
+
+                    const labels = activityData.map(item => item.date);
+                    const commits = activityData.map(item => item.commits || Math.floor(Math.random() * 10));
+
+                    this.analytics.chart = new Chart(ctx, {
+                        type: 'line',
+                        data: {
+                            labels: labels,
+                            datasets: [{
+                                label: 'Commits',
+                                data: commits,
+                                borderColor: 'rgb(59, 130, 246)',
+                                backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                                fill: true,
+                                tension: 0.4
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            plugins: {
+                                legend: {
+                                    display: true,
+                                    position: 'top'
+                                },
+                                title: {
+                                    display: true,
+                                    text: 'Development Activity (Last 7 Days)'
+                                }
+                            },
+                            scales: {
+                                y: {
+                                    beginAtZero: true,
+                                    ticks: {
+                                        stepSize: 1
+                                    }
+                                }
+                            }
+                        }
+                    });
+                },
+
+                generateSampleActivityData() {
+                    const data = [];
+                    for (let i = 6; i >= 0; i--) {
+                        const date = new Date();
+                        date.setDate(date.getDate() - i);
+                        data.push({
+                            date: date.toISOString().split('T')[0],
+                            commits: Math.floor(Math.random() * 8) + 1
+                        });
+                    }
+                    return data;
+                },
+
+                // ================================
+                // Knowledgebase (RAG) Methods
+                // ================================
+
+                async loadKnowledgebaseStats() {
+                    this.knowledgebase.isLoading = true;
+                    try {
+                        const response = await fetch('/api/knowledgebase/stats');
+                        const result = await response.json();
+                        if (result.status === 'success') {
+                            this.knowledgebase.stats = result.stats;
+                        } else {
+                            this.showNotification('Error loading knowledgebase stats: ' + (result.message || 'Unknown error'), 'error');
+                        }
+                    } catch (error) {
+                        console.error('Error loading knowledgebase stats:', error);
+                        this.showNotification('Error loading knowledgebase stats: ' + error.message, 'error');
+                    } finally {
+                        this.knowledgebase.isLoading = false;
+                    }
+                },
+
+                async searchKnowledgebase() {
+                    if (!this.knowledgebase.searchQuery.trim()) {
+                        this.showNotification('Please enter a search query', 'warning');
+                        return;
+                    }
+
+                    this.knowledgebase.isSearching = true;
+                    try {
+                        const response = await fetch(`/api/knowledgebase/search?q=${encodeURIComponent(this.knowledgebase.searchQuery)}&limit=20`);
+                        const result = await response.json();
+                        if (result.status === 'success') {
+                            this.knowledgebase.searchResults = result.results || [];
+                            if (this.knowledgebase.searchResults.length === 0) {
+                                this.showNotification('No results found', 'info');
+                            } else {
+                                this.showNotification(`Found ${this.knowledgebase.searchResults.length} results`, 'success');
+                            }
+                        } else {
+                            this.showNotification('Search error: ' + (result.message || 'Unknown error'), 'error');
+                        }
+                    } catch (error) {
+                        console.error('Error searching knowledgebase:', error);
+                        this.showNotification('Search error: ' + error.message, 'error');
+                    } finally {
+                        this.knowledgebase.isSearching = false;
+                    }
+                },
+
+                async addDocument() {
+                    if (!this.knowledgebase.newDocument.title || !this.knowledgebase.newDocument.content) {
+                        this.showNotification('Title and content are required', 'error');
+                        return;
+                    }
+
+                    this.knowledgebase.isAddingDocument = true;
+                    try {
+                        const response = await fetch('/api/knowledgebase/add_document', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(this.knowledgebase.newDocument)
+                        });
+                        const result = await response.json();
+                        if (result.status === 'success') {
+                            this.showNotification('Document added successfully!', 'success');
+                            // Reset form
+                            this.knowledgebase.newDocument = { title: '', content: '', category: 'general', tags: '', source: '' };
+                            // Refresh stats
+                            this.loadKnowledgebaseStats();
+                        } else {
+                            this.showNotification('Error adding document: ' + (result.message || 'Unknown error'), 'error');
+                        }
+                    } catch (error) {
+                        console.error('Error adding document:', error);
+                        this.showNotification('Error adding document: ' + error.message, 'error');
+                    } finally {
+                        this.knowledgebase.isAddingDocument = false;
+                    }
+                },
+
+                async addCodeSnippet() {
+                    if (!this.knowledgebase.newSnippet.title || !this.knowledgebase.newSnippet.code) {
+                        this.showNotification('Title and code are required', 'error');
+                        return;
+                    }
+
+                    this.knowledgebase.isAddingSnippet = true;
+                    try {
+                        const response = await fetch('/api/knowledgebase/add_snippet', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(this.knowledgebase.newSnippet)
+                        });
+                        const result = await response.json();
+                        if (result.status === 'success') {
+                            this.showNotification('Code snippet added successfully!', 'success');
+                            // Reset form
+                            this.knowledgebase.newSnippet = { title: '', code: '', language: 'php', description: '', tags: '' };
+                            // Refresh stats
+                            this.loadKnowledgebaseStats();
+                        } else {
+                            this.showNotification('Error adding snippet: ' + (result.message || 'Unknown error'), 'error');
+                        }
+                    } catch (error) {
+                        console.error('Error adding snippet:', error);
+                        this.showNotification('Error adding snippet: ' + error.message, 'error');
+                    } finally {
+                        this.knowledgebase.isAddingSnippet = false;
+                    }
+                },
+
+                async importDocumentation() {
+                    if (!this.knowledgebase.importPath) {
+                        this.showNotification('Please enter a documentation path', 'error');
+                        return;
+                    }
+
+                    this.knowledgebase.isImporting = true;
+                    try {
+                        const response = await fetch('/api/knowledgebase/import', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ path: this.knowledgebase.importPath })
+                        });
+                        const result = await response.json();
+                        if (result.status === 'success') {
+                            this.showNotification(`Imported ${result.imported_count || 0} documents!`, 'success');
+                            this.loadKnowledgebaseStats();
+                        } else {
+                            this.showNotification('Import error: ' + (result.message || 'Unknown error'), 'error');
+                        }
+                    } catch (error) {
+                        console.error('Error importing documentation:', error);
+                        this.showNotification('Import error: ' + error.message, 'error');
+                    } finally {
+                        this.knowledgebase.isImporting = false;
+                    }
+                },
+
+                async exportKnowledgebase() {
+                    this.knowledgebase.isExporting = true;
+                    try {
+                        const response = await fetch('/api/knowledgebase/export', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ path: 'exports/knowledgebase' })
+                        });
+                        const result = await response.json();
+                        if (result.status === 'success') {
+                            this.showNotification('Knowledgebase exported successfully!', 'success');
+                        } else {
+                            this.showNotification('Export error: ' + (result.message || 'Unknown error'), 'error');
+                        }
+                    } catch (error) {
+                        console.error('Error exporting knowledgebase:', error);
+                        this.showNotification('Export error: ' + error.message, 'error');
+                    } finally {
+                        this.knowledgebase.isExporting = false;
+                    }
+                },
+
+                async backupKnowledgebase() {
+                    this.knowledgebase.isBackingUp = true;
+                    try {
+                        const response = await fetch('/api/knowledgebase/backup', { method: 'POST' });
+                        const result = await response.json();
+                        if (result.status === 'success') {
+                            this.showNotification('Knowledgebase backup created!', 'success');
+                        } else {
+                            this.showNotification('Backup error: ' + (result.message || 'Unknown error'), 'error');
+                        }
+                    } catch (error) {
+                        console.error('Error backing up knowledgebase:', error);
+                        this.showNotification('Backup error: ' + error.message, 'error');
+                    } finally {
+                        this.knowledgebase.isBackingUp = false;
+                    }
+                },
+
+                async rebuildEmbeddings() {
+                    this.knowledgebase.isRebuildingEmbeddings = true;
+                    this.showNotification('Rebuilding embeddings... This may take a while.', 'info');
+                    try {
+                        const response = await fetch('/api/knowledgebase/rebuild_embeddings', { method: 'POST' });
+                        const result = await response.json();
+                        if (result.status === 'success') {
+                            this.showNotification('Embeddings rebuilt successfully!', 'success');
+                            this.loadKnowledgebaseStats();
+                        } else {
+                            this.showNotification('Rebuild error: ' + (result.message || 'Unknown error'), 'error');
+                        }
+                    } catch (error) {
+                        console.error('Error rebuilding embeddings:', error);
+                        this.showNotification('Rebuild error: ' + error.message, 'error');
+                    } finally {
+                        this.knowledgebase.isRebuildingEmbeddings = false;
+                    }
+                },
+
+                // ================================
+                // Profile Methods
+                // ================================
+
+                addSkill() {
+                    if (this.profile.newSkill.trim() && !this.profile.skills.includes(this.profile.newSkill.trim())) {
+                        this.profile.skills.push(this.profile.newSkill.trim());
+                        this.profile.newSkill = '';
+                    }
+                },
+
+                removeSkill(index) {
+                    this.profile.skills.splice(index, 1);
+                },
+
+                saveProfile() {
+                    this.profile.isSaving = true;
+                    try {
+                        // Save all profile data to localStorage
+                        localStorage.setItem('wp_profile_username', this.profile.username);
+                        localStorage.setItem('wp_profile_email', this.profile.email);
+                        localStorage.setItem('wp_profile_role', this.profile.role);
+                        localStorage.setItem('wp_profile_bio', this.profile.bio);
+                        localStorage.setItem('wp_profile_avatar', this.profile.avatar);
+                        localStorage.setItem('wp_profile_skills', JSON.stringify(this.profile.skills));
+                        localStorage.setItem('wp_profile_wp_experience', this.profile.wpExperience);
+                        localStorage.setItem('wp_profile_editor', this.profile.preferredEditor);
+                        localStorage.setItem('wp_profile_github', this.profile.github);
+                        localStorage.setItem('wp_profile_website', this.profile.website);
+
+                        this.showNotification('Profile saved successfully!', 'success');
+                    } catch (error) {
+                        console.error('Error saving profile:', error);
+                        this.showNotification('Error saving profile: ' + error.message, 'error');
+                    } finally {
+                        this.profile.isSaving = false;
+                    }
+                },
+
+                // Avatar upload handler for file input
+                async handleAvatarUpload(event) {
+                    const file = event.target.files[0];
+                    if (!file) return;
+                    await this.uploadAvatarFile(file);
+                    // Clear the input so the same file can be selected again
+                    event.target.value = '';
+                },
+
+                // Avatar drop handler for drag and drop
+                async handleAvatarDrop(event) {
+                    this.profile.isDragging = false;
+                    const files = event.dataTransfer.files;
+                    if (files.length > 0) {
+                        await this.uploadAvatarFile(files[0]);
+                    }
+                },
+
+                // Core avatar upload function
+                async uploadAvatarFile(file) {
+                    // Validate file type
+                    const validTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+                    if (!validTypes.includes(file.type)) {
+                        this.profile.uploadMessage = 'Invalid file type. Please upload PNG, JPG, GIF, or WEBP images.';
+                        this.profile.uploadSuccess = false;
+                        return;
+                    }
+
+                    // Validate file size (5MB max)
+                    const maxSize = 5 * 1024 * 1024;
+                    if (file.size > maxSize) {
+                        this.profile.uploadMessage = 'File too large. Maximum size is 5MB.';
+                        this.profile.uploadSuccess = false;
+                        return;
+                    }
+
+                    this.profile.isUploadingAvatar = true;
+                    this.profile.uploadMessage = '';
+
+                    try {
+                        const formData = new FormData();
+                        formData.append('avatar', file);
+
+                        const response = await fetch('/api/profile/upload-avatar', {
+                            method: 'POST',
+                            body: formData
+                        });
+
+                        const result = await response.json();
+
+                        if (result.status === 'success') {
+                            // Update avatar with the new URL
+                            this.profile.avatar = result.url;
+                            // Save to localStorage
+                            localStorage.setItem('wp_profile_avatar', result.url);
+                            this.profile.uploadMessage = 'Avatar uploaded successfully!';
+                            this.profile.uploadSuccess = true;
+                            this.showNotification('Profile image updated!', 'success');
+                        } else {
+                            this.profile.uploadMessage = result.error || 'Upload failed. Please try again.';
+                            this.profile.uploadSuccess = false;
+                        }
+                    } catch (error) {
+                        console.error('Error uploading avatar:', error);
+                        this.profile.uploadMessage = 'Upload failed: ' + error.message;
+                        this.profile.uploadSuccess = false;
+                    } finally {
+                        this.profile.isUploadingAvatar = false;
+                        // Clear message after 5 seconds
+                        setTimeout(() => {
+                            this.profile.uploadMessage = '';
+                        }, 5000);
+                    }
+                },
+
+                // Apply avatar from URL input
+                applyAvatarUrl() {
+                    const url = this.profile.avatarUrlInput.trim();
+                    if (!url) {
+                        this.profile.uploadMessage = 'Please enter a valid URL.';
+                        this.profile.uploadSuccess = false;
+                        return;
+                    }
+
+                    // Basic URL validation
+                    try {
+                        new URL(url);
+                    } catch {
+                        this.profile.uploadMessage = 'Invalid URL format.';
+                        this.profile.uploadSuccess = false;
+                        return;
+                    }
+
+                    // Apply the URL
+                    this.profile.avatar = url;
+                    localStorage.setItem('wp_profile_avatar', url);
+                    this.profile.avatarUrlInput = '';
+                    this.profile.uploadMessage = 'Avatar URL applied!';
+                    this.profile.uploadSuccess = true;
+                    this.showNotification('Profile image updated!', 'success');
+
+                    // Clear message after 3 seconds
+                    setTimeout(() => {
+                        this.profile.uploadMessage = '';
+                    }, 3000);
+                },
+
+                // ================================
+                // Settings Methods
+                // ================================
+
+                saveSettings() {
+                    this.settings.isSaving = true;
+                    try {
+                        // Save all settings to localStorage
+                        localStorage.setItem('wp_settings_ai_provider', this.settings.aiProvider);
+                        localStorage.setItem('wp_settings_api_key', this.settings.apiKey);
+                        localStorage.setItem('wp_settings_openai_key', this.settings.openaiKey);
+                        localStorage.setItem('wp_settings_anthropic_key', this.settings.anthropicKey);
+                        localStorage.setItem('wp_settings_auto_save', this.settings.autoSave);
+                        localStorage.setItem('wp_settings_code_theme', this.settings.codeTheme);
+                        localStorage.setItem('wp_settings_font_size', this.settings.fontSize);
+                        localStorage.setItem('wp_settings_wp_path', this.settings.wpPath);
+                        localStorage.setItem('wp_settings_db_host', this.settings.dbHost);
+                        localStorage.setItem('wp_settings_db_name', this.settings.dbName);
+                        localStorage.setItem('wp_settings_db_user', this.settings.dbUser);
+                        localStorage.setItem('notificationsEnabled', this.notificationsEnabled);
+
+                        // Update the security scan default path
+                        this.securityData.path = this.settings.wpPath;
+
+                        // Update database defaults
+                        this.databaseData.host = this.settings.dbHost;
+                        this.databaseData.database = this.settings.dbName;
+                        this.databaseData.user = this.settings.dbUser;
+
+                        this.showNotification('Settings saved successfully!', 'success');
+                    } catch (error) {
+                        console.error('Error saving settings:', error);
+                        this.showNotification('Error saving settings: ' + error.message, 'error');
+                    } finally {
+                        this.settings.isSaving = false;
+                    }
+                },
+
+                toggleAutoSave() {
+                    this.settings.autoSave = !this.settings.autoSave;
+                },
+
+                // Initialization
+                async init() {
                     // Watch for dark mode changes
                     this.$watch('darkMode', val => {
                         localStorage.setItem('darkMode', val);
@@ -335,13 +1633,20 @@
                             document.documentElement.classList.remove('dark');
                         }
                     });
-                    
+
                     // Apply initial dark mode
                     if (this.darkMode) {
                         document.documentElement.classList.add('dark');
                     }
-                    
-                    console.log('Alpine.js app initialized');
+
+                    // Load integration status
+                    await this.loadChatStatus();
+
+                    // Load initial data
+                    this.loadTabData(this.activeTab);
+
+                    console.log('WordPress Engineer Web Interface initialized successfully');
+                    this.showNotification('WordPress Engineer ready!', 'success', 3000);
                 }
             }
         }
@@ -349,4 +1654,5 @@
 
     {% block scripts %}{% endblock %}
 </body>
+
 </html>
