@@ -757,7 +757,8 @@ FLASK_DEBUG=true
 
 # AI Model Configuration
 MAINMODEL=claude-sonnet-5-6
-MAX_OUTPUT_TOKENS=8000
+MAX_OUTPUT_TOKENS=16000
+MAX_CONTEXT_TOKENS=1000000
 
 # Application Settings
 MAX_ITERATIONS=25
@@ -1013,7 +1014,7 @@ python app.py
 python -c "import psutil; print(f'Memory: {psutil.virtual_memory().percent}%')"
 
 # Reduce context window size in .env
-MAX_CONTEXT_TOKENS=100000
+MAX_CONTEXT_TOKENS=1000000
 ```
 
 #### Slow Response Times

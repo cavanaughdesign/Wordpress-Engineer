@@ -96,7 +96,7 @@ class LLMConfig:
     workspace_id: str = ""
     tool_model: str = ""
     editor_model: str = ""
-    max_output_tokens: int = 8000
+    max_output_tokens: int = 16000
 
     @property
     def key_optional(self) -> bool:
@@ -134,7 +134,7 @@ def environment_token_limit() -> int:
     value = read_env("MAX_OUTPUT_TOKENS")
     if value and (not value.isascii() or not value.isdecimal() or int(value) < 1):
         raise ValueError("MAX_OUTPUT_TOKENS must be a positive integer.")
-    return int(value or "8000")
+    return int(value or "16000")
 
 
 def anthropic_messages_to_openai(system: Any, messages: list[dict]) -> list[dict]:
