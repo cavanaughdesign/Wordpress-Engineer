@@ -5,7 +5,7 @@ echo.
 :: Check if Python is installed
 python --version > nul 2>&1
 if %errorlevel% neq 0 (
-    echo Python is not installed or not in PATH. Please install Python 3.8 or newer.
+    echo Python is not installed or not in PATH. Python 3.11 is recommended.
     echo You can download Python from https://www.python.org/downloads/
     pause
     exit /b 1

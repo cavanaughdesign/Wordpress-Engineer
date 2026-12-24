@@ -8,11 +8,14 @@ import sys
 import random
 import asyncio
 import subprocess
+import shlex
+import secrets
 import json
 import time
 import logging  # Import logging module
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 from flask import Flask, render_template, request, jsonify, send_from_directory
 from werkzeug.utils import secure_filename
 
@@ -27,9 +30,14 @@ project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
+from tools.llm_provider import DEFAULT_MODELS, LOOPBACK_HOSTS, OPENAI_URL, llm_scope
+from web.llm_settings import CredentialStorageError, WebLLMSettings
+
+llm_settings = WebLLMSettings(Path(project_root) / ".cache" / "llm-settings.json")
+
 # Import the AI integration module
 try:
-    from wordpress_ai_integration import (
+    from web.wordpress_ai_integration import (
         generate_plugin_with_claude,
         generate_theme_with_claude,
         security_scan_with_ai,
@@ -50,7 +58,7 @@ except Exception as e:
 
 # Import the chat integration module
 try:
-    from chat_integration import (
+    from web.chat_integration import (
         start_chat_session,
         send_message_to_agent,
         voice_input_handler,
@@ -83,7 +91,10 @@ try:
         EMBEDDINGS_AVAILABLE as RAG_EMBEDDINGS_LOADED,
     )
 
-    rag_db_instance = RAGDatabase()  # This will print to console during startup
+    _rag_db_path = os.environ.get(
+        "RAG_DB_PATH", os.path.join(project_root, "data", "wp_knowledge.db")
+    )
+    rag_db_instance = RAGDatabase(_rag_db_path)  # Use single configured DB path
     RAG_DB_AVAILABLE = True
     RAG_DB_EMBEDDINGS_AVAILABLE = RAG_EMBEDDINGS_LOADED
     logger.info("✓ RAG Database initialized successfully for web app.")
@@ -103,13 +114,27 @@ except Exception as e:  # Catch other potential errors during RAGDatabase init
     )
 
 
+try:
+    from tools.mcp_client import (
+        MCP_AVAILABLE as MCP_CLIENT_AVAILABLE,
+        mcp_list_servers,
+    )
+except ImportError:
+    MCP_CLIENT_AVAILABLE = False
+    mcp_list_servers = None
+
+
 # Flask app setup
 app = Flask(__name__, static_folder="static", template_folder="templates")
-# SECURITY WARNING: The secret key should be set as an environment variable and be a long, random string.
-# For production, generate a key with `python -c 'import os; print(os.urandom(24))'`
-app.secret_key = os.environ.get(
-    "FLASK_SECRET_KEY", "a-secure-default-key-that-should-be-changed"
-)
+# SECURITY WARNING: Set FLASK_SECRET_KEY in production.
+# Generate one with: python -c 'import secrets; print(secrets.token_hex(32))'
+_env_secret_key = os.environ.get("FLASK_SECRET_KEY")
+if not _env_secret_key:
+    logger.warning(
+        "FLASK_SECRET_KEY is not set; using an ephemeral random key for this process."
+    )
+    _env_secret_key = secrets.token_hex(32)
+app.secret_key = _env_secret_key
 
 # Configuration
 UPLOAD_FOLDER = "web/uploads"
@@ -138,13 +163,87 @@ def allowed_file(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
+def _local_settings_request():
+    return (
+        request.remote_addr in LOOPBACK_HOSTS
+        and urlsplit(request.host_url).hostname in LOOPBACK_HOSTS
+        and not any(name.lower() == "forwarded" or name.lower().startswith("x-forwarded-") for name in request.headers.keys())
+    )
+
+
+def _llm_ready():
+    try:
+        return llm_settings.config().ready
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _run_with_llm(operation, *args):
+    with llm_settings.lock, llm_scope(llm_settings.config()):
+        return asyncio.run(operation(*args))
+
+
+@app.route("/api/settings/ai", methods=["GET", "PUT"])
+def api_ai_settings():
+    editable = _local_settings_request()
+    defaults = {"models": DEFAULT_MODELS, "openaiBaseUrl": OPENAI_URL}
+    if request.method == "PUT":
+        if not editable or request.headers.get("Origin") != request.host_url.rstrip("/"):
+            return jsonify({"error": "Open WordPress Engineer on localhost to edit AI settings."}), 403
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"error": "Provide a JSON settings object."}), 400
+        try:
+            with llm_settings.lock:
+                try:
+                    before = llm_settings.config()
+                except (ValueError, KeyError, TypeError):
+                    before = None
+                llm_settings.save(data)
+                after = llm_settings.config()
+                if before != after and MAIN_AGENT_AVAILABLE:
+                    from main import clear_agent_context
+
+                    clear_agent_context()
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except CredentialStorageError as exc:
+            return jsonify({"error": str(exc)}), 503
+        except OSError:
+            return jsonify({"error": "Could not write AI settings."}), 500
+
+    try:
+        result = llm_settings.public()
+        if not editable:
+            for field in ("baseUrl", "workspaceId", "hasKey", "hasSavedKey", "credentialStorage", "profiles"):
+                result.pop(field)
+        response = jsonify({"status": "success", "editable": editable, "defaults": defaults, **result})
+    except (OSError, ValueError, KeyError, TypeError):
+        response = jsonify({
+            "status": "error",
+            "editable": editable,
+            "defaults": defaults,
+            "error": "Check the provider, endpoint, and model in AI settings or .env.",
+        })
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 def safe_path_join(base_path, *paths):
     """
     Safely joins path components, ensuring the resulting path is within the base_path.
-    Prevents directory traversal attacks.
+    Prevents directory traversal attacks (including sibling-prefix bypasses and null bytes).
     """
-    combined_path = os.path.abspath(os.path.join(base_path, *paths))
-    if not combined_path.startswith(os.path.abspath(base_path)):
+    for p in paths:
+        if "\x00" in str(p):
+            raise ValueError("Null byte detected in path.")
+    base_abs = os.path.abspath(base_path)
+    combined_path = os.path.abspath(os.path.join(base_abs, *paths))
+    try:
+        common = os.path.commonpath([base_abs, combined_path])
+    except ValueError as exc:
+        raise ValueError("Attempted directory traversal detected.") from exc
+    if common != base_abs:
         raise ValueError("Attempted directory traversal detected.")
     return combined_path
 
@@ -277,15 +376,36 @@ def health():
     )
 
 
+@app.route("/ready")
+def ready():
+    """Readiness probe reporting real subsystem availability."""
+    subsystems = {
+        "ai_integration": AI_INTEGRATION_AVAILABLE,
+        "chat_integration": CHAT_INTEGRATION_AVAILABLE,
+        "llm": _llm_ready(),
+        "rag_database": RAG_DB_AVAILABLE,
+        "mcp_client": MCP_CLIENT_AVAILABLE,
+    }
+    return jsonify(
+        {
+            "status": "ready",
+            "subsystems": subsystems,
+            "timestamp": time.time(),
+        }
+    ), 200
+
+
 @app.route("/api/status", methods=["GET"])
 def api_status():
     """Get detailed status of WordPress Engineer integration"""
+    llm_ready = _llm_ready()
     return jsonify(
         {
             "status": "operational",
             "version": "2.0.0",
             "ai_integration": {
                 "available": AI_INTEGRATION_AVAILABLE,
+                "provider_configured": llm_ready,
                 "features": {
                     "plugin_generation": AI_INTEGRATION_AVAILABLE,
                     "theme_generation": AI_INTEGRATION_AVAILABLE,
@@ -312,12 +432,23 @@ def api_status():
                 "available": RAG_DB_AVAILABLE,
                 "embedding_model_loaded": RAG_DB_EMBEDDINGS_AVAILABLE,
             },
+            "mcp_client": {
+                "available": MCP_CLIENT_AVAILABLE,
+                "server_count": (
+                    mcp_list_servers().get("server_count", 0)
+                    if MCP_CLIENT_AVAILABLE and mcp_list_servers
+                    else 0
+                ),
+            },
             "capabilities": [
+                "WordPress 6.7–7.2 Development with AI",
+                "Abilities API, Interactivity API & Block Bindings Scaffolding",
+                "Secrets API & SVG Icon Registration API Guidance",
                 "WordPress Plugin Development with AI",
                 "WordPress Theme Creation with AI",
                 "AI-Enhanced Security Analysis",
                 "Smart Database Optimization",
-                "Intelligent Code Validation",
+                "Intelligent Code Validation (WP 7.1/7.2 Rules)",
                 "Direct Chat with WordPress Engineer",
                 "Voice Input/Output Support",
                 "Image Analysis & Processing",
@@ -326,8 +457,95 @@ def api_status():
                 "Real-time Analytics Dashboard",
                 "Knowledgebase Management (RAG)",
             ],
+            "wordpress_target": "7.2",
             "mode": "AI-Enhanced" if AI_INTEGRATION_AVAILABLE else "Mock Development",
             "timestamp": time.time(),
+        }
+    )
+
+
+@app.route("/api/wordpress/releases", methods=["GET"])
+def api_wordpress_releases():
+    """Return structured WordPress 6.7–7.2 release highlights and developer references."""
+    return jsonify(
+        {
+            "status": "success",
+            "latest_version": "7.2",
+            "php_minimum": "7.4",
+            "php_recommended": "8.3+",
+            "sources": [
+                "https://releases.sh/wordpress",
+                "https://developer.wordpress.org/news/category/updates/",
+            ],
+            "releases": [
+                {
+                    "version": "7.2",
+                    "codename": "Vince",
+                    "released": "2026-12",
+                    "highlights": [
+                        "Secrets API",
+                        "Native SVG admin bar/menu icons",
+                        "Interactivity API updates (data-wp-html, navigation states, unique directive IDs)",
+                        "Server-side core entity actions/fields",
+                        "Emotion removed from @wordpress/components",
+                        "Mature DataViews/DataForms & default theme Ipsum",
+                    ],
+                },
+                {
+                    "version": "7.1",
+                    "codename": "Mary Lou",
+                    "released": "2026-08",
+                    "highlights": [
+                        "Responsive block styles/states",
+                        "Public SVG Icon Registration API",
+                        "Always-iframed post editor canvas",
+                        "Enhanced client-side media processing",
+                    ],
+                },
+                {
+                    "version": "7.0",
+                    "codename": "Armstrong",
+                    "released": "2026-05",
+                    "highlights": [
+                        "Core AI Client & Connectors API",
+                        "Abilities API registry for automation & MCP agents",
+                        "Early Real-Time Collaboration (RTC)",
+                        "Admin Redesign, Command Palette & Visual Revisions",
+                        "PHP 7.4 minimum requirement",
+                    ],
+                },
+                {
+                    "version": "6.9",
+                    "codename": "Gene",
+                    "released": "2025-12",
+                    "highlights": [
+                        "6 new core blocks (Accordion, Term Query, Time to Read, Math, Comment Count, Comment Link)",
+                        "Editorial Notes for collaboration",
+                        "Foundational Abilities API & AI experiments",
+                    ],
+                },
+                {
+                    "version": "6.8",
+                    "codename": "Cecil",
+                    "released": "2025-04",
+                    "highlights": [
+                        "Speculative Loading (prefetch/prerender)",
+                        "bcrypt password hashing upgrade",
+                        "Style Book updates & WP_Query cache-key optimizations",
+                    ],
+                },
+                {
+                    "version": "6.7",
+                    "codename": "Rollins",
+                    "released": "2024-11",
+                    "highlights": [
+                        "Twenty Twenty-Five default theme",
+                        "Zoom Out editing mode",
+                        "Font Library & fluid typography",
+                        "Block Bindings UI & HEIC/AVIF auto-conversion",
+                    ],
+                },
+            ],
         }
     )
 
@@ -337,23 +555,38 @@ def api_status():
 def api_generate_plugin():
     """Generate a WordPress plugin using AI"""
     try:
-        data = request.get_json()
-        if not data or "description" not in data:
+        data = request.get_json(silent=True) or {}
+        if "description" not in data or not data["description"]:
             return jsonify({"error": "Description is required"}), 400
 
         description = data["description"]
         plugin_name = data.get("name", "Custom Plugin")
         complexity = data.get("complexity", "intermediate")
 
-        # Always use real AI function
-        result = asyncio.run(generate_plugin_real(description, plugin_name, complexity))
+        if not AI_INTEGRATION_AVAILABLE or not _llm_ready():
+            return (
+                jsonify(
+                    {
+                        "status": "error",
+                        "message": "AI is unavailable. Configure a provider in Settings or .env and install the required dependencies.",
+                        "ai_enhanced": False,
+                    }
+                ),
+                503,
+            )
+
+        result = _run_with_llm(generate_plugin_real, description, plugin_name, complexity)
+        if isinstance(result, dict) and result.get("status") == "error":
+            return jsonify({**result, "ai_enhanced": AI_INTEGRATION_AVAILABLE}), 500
         return jsonify(
             {
                 "status": "success",
                 "plugin_name": plugin_name,
                 "description": description,
                 "complexity": complexity,
-                "code": result.get("code", "// Plugin code will be generated here"),
+                "code": result.get("code", ""),
+                "ai_response": result.get("ai_response", ""),
+                "basic_structure": result.get("basic_structure"),
                 "files": result.get("files", []),
                 "message": result.get("message", "Plugin generated successfully"),
                 "ai_enhanced": AI_INTEGRATION_AVAILABLE,
@@ -370,8 +603,8 @@ def api_generate_plugin():
 def api_generate_theme():
     """Generate a WordPress theme using AI"""
     try:
-        data = request.get_json()
-        if not data or "description" not in data:
+        data = request.get_json(silent=True) or {}
+        if "description" not in data or not data["description"]:
             logger.warning("Description missing for theme generation request.")
             return jsonify({"error": "Description is required"}), 400
 
@@ -379,8 +612,21 @@ def api_generate_theme():
         theme_name = data.get("name", "Custom Theme")
         style = data.get("style", "modern")
 
-        # Always use real AI function
-        result = asyncio.run(generate_theme_real(description, theme_name, style))
+        if not AI_INTEGRATION_AVAILABLE or not _llm_ready():
+            return (
+                jsonify(
+                    {
+                        "status": "error",
+                        "message": "AI is unavailable. Configure a provider in Settings or .env and install the required dependencies.",
+                        "ai_enhanced": False,
+                    }
+                ),
+                503,
+            )
+
+        result = _run_with_llm(generate_theme_real, description, theme_name, style)
+        if isinstance(result, dict) and result.get("status") == "error":
+            return jsonify({**result, "ai_enhanced": AI_INTEGRATION_AVAILABLE}), 500
 
         return jsonify(
             {
@@ -388,7 +634,9 @@ def api_generate_theme():
                 "theme_name": theme_name,
                 "description": description,
                 "style": style,
-                "code": result.get("code", "// Theme code will be generated here"),
+                "code": result.get("code", ""),
+                "ai_response": result.get("ai_response", ""),
+                "basic_structure": result.get("basic_structure"),
                 "files": result.get("files", []),
                 "message": result.get("message", "Theme generated successfully"),
                 "ai_enhanced": AI_INTEGRATION_AVAILABLE,
@@ -405,11 +653,24 @@ def api_generate_theme():
 def api_security_scan():
     """Perform security scan on WordPress installation"""
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         wp_path = data.get("path", "C:\\xampp\\htdocs\\wordpress")
 
-        # Always use real AI function
-        result = asyncio.run(security_scan_real(wp_path))
+        if not AI_INTEGRATION_AVAILABLE or not _llm_ready():
+            return (
+                jsonify(
+                    {
+                        "status": "error",
+                        "message": "AI is unavailable. Configure a provider in Settings or .env and install the required dependencies.",
+                        "ai_enhanced": False,
+                    }
+                ),
+                503,
+            )
+
+        result = _run_with_llm(security_scan_real, wp_path)
+        if isinstance(result, dict) and result.get("status") == "error":
+            return jsonify({**result, "ai_enhanced": AI_INTEGRATION_AVAILABLE}), 500
 
         return jsonify(
             {
@@ -433,7 +694,7 @@ def api_security_scan():
 def api_optimize_database():
     """Optimize WordPress database"""
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         db_config = {
             "host": data.get("host", "localhost"),
             "user": data.get("user", "wordpress"),
@@ -441,8 +702,21 @@ def api_optimize_database():
             "database": data.get("database", "wordpress"),
         }
 
-        # Always use real AI function
-        result = asyncio.run(optimize_database_real(db_config))
+        if not AI_INTEGRATION_AVAILABLE or not _llm_ready():
+            return (
+                jsonify(
+                    {
+                        "status": "error",
+                        "message": "AI is unavailable. Configure a provider in Settings or .env and install the required dependencies.",
+                        "ai_enhanced": False,
+                    }
+                ),
+                503,
+            )
+
+        result = _run_with_llm(optimize_database_real, db_config)
+        if isinstance(result, dict) and result.get("status") == "error":
+            return jsonify({**result, "ai_enhanced": AI_INTEGRATION_AVAILABLE}), 500
 
         return jsonify(
             {
@@ -465,16 +739,29 @@ def api_optimize_database():
 def api_validate_code():
     """Validate WordPress code using AI analysis"""
     try:
-        data = request.get_json()
-        if not data or "code" not in data:
+        data = request.get_json(silent=True) or {}
+        if "code" not in data or not data["code"]:
             logger.warning("Code missing for code validation request.")
             return jsonify({"error": "Code is required"}), 400
 
         code = data["code"]
         code_type = data.get("type", "php")
 
-        # Always use real AI function
-        result = asyncio.run(validate_code_real(code, code_type))
+        if not AI_INTEGRATION_AVAILABLE or not _llm_ready():
+            return (
+                jsonify(
+                    {
+                        "status": "error",
+                        "message": "AI is unavailable. Configure a provider in Settings or .env and install the required dependencies.",
+                        "ai_enhanced": False,
+                    }
+                ),
+                503,
+            )
+
+        result = _run_with_llm(validate_code_real, code, code_type)
+        if isinstance(result, dict) and result.get("status") == "error":
+            return jsonify({**result, "ai_enhanced": AI_INTEGRATION_AVAILABLE}), 500
 
         return jsonify(
             {
@@ -665,30 +952,63 @@ def api_execute_command():
             "wp --info",  # WordPress CLI info
         ]
 
-        # Check if command is allowed
-        is_allowed = any(command.startswith(cmd) for cmd in allowed_commands)
-        if not is_allowed:
-            logger.warning(f"Attempted to execute disallowed command: {command}")
-            return jsonify(
-                {
-                    "status": "error",
-                    "command": command,
-                    "output": "",
-                    "error": f"Command not allowed. Allowed commands: {', '.join(allowed_commands)}",
-                    "return_code": 1,
-                }
+        # Reject shell metacharacters and parse strictly into argv tokens (no shell=True)
+        forbidden_shell_chars = set("&|;`$><\n\r")
+        if any(ch in forbidden_shell_chars for ch in command):
+            logger.warning(f"Rejected command containing shell metacharacters: {command}")
+            return (
+                jsonify(
+                    {
+                        "status": "error",
+                        "command": command,
+                        "output": "",
+                        "error": "Command contains disallowed shell characters.",
+                        "return_code": 1,
+                    }
+                ),
+                400,
             )
 
-        # Execute command with timeout
         try:
-            if os.name == "nt":  # Windows
-                result = subprocess.run(
-                    command, shell=True, capture_output=True, text=True, timeout=10
-                )
-            else:  # Unix-like
-                result = subprocess.run(
-                    command.split(), capture_output=True, text=True, timeout=10
-                )
+            argv = shlex.split(command, posix=(os.name != "nt"))
+        except ValueError as parse_err:
+            return (
+                jsonify(
+                    {
+                        "status": "error",
+                        "command": command,
+                        "output": "",
+                        "error": f"Invalid command syntax: {parse_err}",
+                        "return_code": 1,
+                    }
+                ),
+                400,
+            )
+
+        allowed_token_prefixes = [cmd.split() for cmd in allowed_commands]
+        is_allowed = any(
+            argv[: len(prefix)] == prefix for prefix in allowed_token_prefixes
+        )
+        if not argv or not is_allowed:
+            logger.warning(f"Attempted to execute disallowed command: {command}")
+            return (
+                jsonify(
+                    {
+                        "status": "error",
+                        "command": command,
+                        "output": "",
+                        "error": f"Command not allowed. Allowed commands: {', '.join(allowed_commands)}",
+                        "return_code": 1,
+                    }
+                ),
+                403,
+            )
+
+        # Execute command without shell and with explicit timeout
+        try:
+            result = subprocess.run(
+                argv, shell=False, capture_output=True, text=True, timeout=10
+            )
 
             logger.info(
                 f"Command executed: {command}. Return code: {result.returncode}"
@@ -736,7 +1056,18 @@ def api_get_stats():
     try:
         # --- Lines of Code ---
         total_lines = 0
-        for root, _, files in os.walk(project_root):
+        ignored_dirs = {
+            ".git",
+            "__pycache__",
+            ".cache",
+            ".pytest_cache",
+            ".ruff_cache",
+            ".review",
+            "node_modules",
+            "uploads",
+        }
+        for root, dirs, files in os.walk(project_root):
+            dirs[:] = [d for d in dirs if d not in ignored_dirs]
             for file in files:
                 if file.endswith((".php", ".js", ".css", ".html", ".py")):
                     try:
@@ -746,16 +1077,26 @@ def api_get_stats():
                         pass
 
         # --- Project, Plugin, and Theme Counts ---
-        projects = [
-            d
-            for d in os.listdir(os.path.join(project_root, "wp-content", "themes"))
-            if os.path.isdir(os.path.join(project_root, "wp-content", "themes", d))
-        ]
-        plugins = [
-            d
-            for d in os.listdir(os.path.join(project_root, "wp-content", "plugins"))
-            if os.path.isdir(os.path.join(project_root, "wp-content", "plugins", d))
-        ]
+        themes_dir = os.path.join(project_root, "wp-content", "themes")
+        plugins_dir = os.path.join(project_root, "wp-content", "plugins")
+        projects = (
+            [
+                d
+                for d in os.listdir(themes_dir)
+                if os.path.isdir(os.path.join(themes_dir, d))
+            ]
+            if os.path.isdir(themes_dir)
+            else []
+        )
+        plugins = (
+            [
+                d
+                for d in os.listdir(plugins_dir)
+                if os.path.isdir(os.path.join(plugins_dir, d))
+            ]
+            if os.path.isdir(plugins_dir)
+            else []
+        )
 
         # --- Git Activity ---
         activity = []
@@ -769,12 +1110,14 @@ def api_get_stats():
                     "--date=short",
                 ],
                 cwd=project_root,
+                timeout=10,
             ).decode("utf-8")
             dates = [line.strip() for line in log_output.split("\n")]
+            now_utc = datetime.now(timezone.utc)
             for i in range(7):
-                date = (datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d")
+                date = (now_utc - timedelta(days=i)).strftime("%Y-%m-%d")
                 activity.append({"date": date, "commits": dates.count(date)})
-        except (subprocess.CalledProcessError, FileNotFoundError):
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError):
             activity = []
 
         stats = {
@@ -1010,7 +1353,7 @@ def debug_chat_integration():
         if CHAT_INTEGRATION_AVAILABLE:
             try:
                 # Test if we can call the function
-                from chat_integration import start_chat_session
+                from web.chat_integration import start_chat_session
 
                 debug_info["function_callable"] = True
             except Exception as e:
@@ -1109,41 +1452,13 @@ def api_send_chat_message():
             logger.warning("Session ID or message missing for chat message.")
             return jsonify({"error": "session_id and message are required"}), 400
 
-        # Use real WordPress Engineer agent if available
         if CHAT_INTEGRATION_AVAILABLE and MAIN_AGENT_AVAILABLE:
-            try:
-                # Call the real agent
-                result = asyncio.run(
-                    send_message_to_agent(session_id, message, image_path)
-                )
-
-                # Ensure proper response format
-                if isinstance(result, dict) and result.get("status") == "success":
-                    return jsonify(result)
-                else:
-                    logger.warning(
-                        f"Agent returned unexpected format or empty response for message in session {session_id}."
-                    )
-                    # Fallback format
-                    result = {
-                        "status": "success",
-                        "response": "Agent returned an unexpected format or an empty response.",
-                        "session_id": session_id,
-                        "timestamp": time.time(),
-                        "message_id": f"msg_{int(time.time() * 1000)}",
-                    }
-                    return jsonify(result)
-
-            except Exception as agent_error:
-                logger.error(
-                    f"Error using real agent for message in session {session_id}: {agent_error}",
-                    exc_info=True,
-                )
-                # Fall through to backup responses
+            if not _llm_ready():
+                return jsonify({"status": "error", "error": "Configure an AI provider in Settings or .env."}), 503
+            result = _run_with_llm(send_message_to_agent, session_id, message, image_path)
+            return jsonify(result), 200 if result.get("status") == "success" else 502
 
         # Backup intelligent responses if real agent unavailable
-        import time
-
         time.sleep(0.5)  # Simulate processing time
 
         # Generate intelligent responses based on message content
@@ -1195,7 +1510,9 @@ def api_voice_input():
             return jsonify({"error": "session_id is required"}), 400
 
         if CHAT_INTEGRATION_AVAILABLE:
-            result = asyncio.run(voice_input_handler(session_id))
+            if not _llm_ready():
+                return jsonify({"status": "error", "error": "Configure an AI provider in Settings or .env."}), 503
+            result = _run_with_llm(voice_input_handler, session_id)
         else:
             logger.warning("Voice input requested but chat integration not available.")
             result = {
@@ -1352,13 +1669,21 @@ def api_chat_upload_image():
 
         # Check if it's an allowed image file
         allowed_image_extensions = {"png", "jpg", "jpeg", "gif", "bmp", "webp"}
-        if file and file.filename.lower().rsplit(".", 1)[1] in allowed_image_extensions:
+        ext = (
+            file.filename.lower().rsplit(".", 1)[1]
+            if "." in file.filename
+            else ""
+        )
+        if file and ext in allowed_image_extensions:
             filename = secure_filename(file.filename)
+            if not filename:
+                return jsonify({"error": "Invalid filename"}), 400
             # Create session-specific directory
             session_dir = os.path.join(app.config["UPLOAD_FOLDER"], "chat", session_id)
 
             try:
                 safe_session_dir = safe_path_join(project_root, session_dir)
+                file_path = safe_path_join(safe_session_dir, filename)
             except ValueError as e:
                 logger.error(
                     f"Directory traversal attempt detected during chat upload: {e}"
@@ -1366,8 +1691,6 @@ def api_chat_upload_image():
                 return jsonify({"error": "Invalid session path"}), 400
 
             os.makedirs(safe_session_dir, exist_ok=True)
-
-            file_path = os.path.join(safe_session_dir, filename)
             file.save(file_path)
             logger.info(f"Chat image uploaded successfully: {file_path}")
 
@@ -1454,7 +1777,7 @@ def api_kb_add_document():
             503,
         )
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         title = data.get("title")
         content = data.get("content")
         category = data.get("category", "general")
@@ -1485,7 +1808,7 @@ def api_kb_add_snippet():
             503,
         )
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         title = data.get("title")
         code = data.get("code")
         language = data.get("language", "php")
@@ -1515,7 +1838,7 @@ def api_kb_import():
             503,
         )
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         docs_path = data.get("path")
         if not docs_path:
             return jsonify({"error": "Documentation path is required."}), 400
@@ -1552,7 +1875,7 @@ def api_kb_export():
             503,
         )
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
         export_path_arg = data.get(
             "path", "rag_export"
         )  # Default export path relative to project_root
@@ -1655,20 +1978,17 @@ def file_too_large(e):
     return jsonify({"error": "File too large", "status_code": 413}), 413
 
 
-# CORS support for API endpoints
+# CORS and security headers for API endpoints
 @app.after_request
 def after_request(response):
-    # In production, restrict Access-Control-Allow-Origin to specific domains.
-    # For local development, 'http://localhost:5000' is used.
-    # For actual production, replace with your frontend's domain (e.g., 'https://yourfrontend.com').
-    # You can also fetch the allowed origin from an environment variable.
     allowed_origin = os.environ.get("CORS_ALLOWED_ORIGIN", "http://localhost:5000")
-    response.headers.add("Access-Control-Allow-Origin", allowed_origin)
-    response.headers.add("Access-Control-Allow-Headers", "Content-Type,Authorization")
-    response.headers.add("Access-Control-Allow-Methods", "GET,PUT,POST,DELETE,OPTIONS")
-    response.headers.add(
-        "Access-Control-Allow-Credentials", "true"
-    )  # Allow credentials to be sent with requests
+    response.headers["Access-Control-Allow-Origin"] = allowed_origin
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type,Authorization"
+    response.headers["Access-Control-Allow-Methods"] = "GET,PUT,POST,DELETE,OPTIONS"
+    response.headers["Access-Control-Allow-Credentials"] = "true"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     return response
 
 
@@ -1694,8 +2014,10 @@ if __name__ == "__main__":
 
     try:
         # For production, debug should be False. Use a production WSGI server like Gunicorn or uWSGI.
-        # Example: gunicorn -w 4 -b 0.0.0.0:5000 app:app
-        app.run(debug=False, host="0.0.0.0", port=5000, threaded=True)
+        # Default to loopback to avoid exposing unauthenticated local tooling on the LAN.
+        flask_host = os.environ.get("FLASK_HOST", "127.0.0.1")
+        flask_port = int(os.environ.get("FLASK_PORT", "5000"))
+        app.run(debug=False, host=flask_host, port=flask_port, threaded=True)
     except Exception as e:
         logger.critical(f"Error starting server: {e}", exc_info=True)
         # In production, you might not want to block with input()

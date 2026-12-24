@@ -609,10 +609,16 @@
 
                 // Settings data
                 settings: {
-                    aiProvider: localStorage.getItem('wp_settings_ai_provider') || 'anthropic',
-                    apiKey: localStorage.getItem('wp_settings_api_key') || '',
-                    openaiKey: localStorage.getItem('wp_settings_openai_key') || '',
-                    anthropicKey: localStorage.getItem('wp_settings_anthropic_key') || '',
+                    aiProvider: 'anthropic',
+                    aiBaseUrl: '',
+                    aiModel: '',
+                    aiWorkspaceId: '',
+                    aiApiKey: '',
+                    aiClearKey: false,
+                    aiDirty: false,
+                    aiEditable: false,
+                    aiError: '',
+                    aiSaved: null,
                     autoSave: localStorage.getItem('wp_settings_auto_save') === 'true',
                     codeTheme: localStorage.getItem('wp_settings_code_theme') || 'monokai',
                     fontSize: localStorage.getItem('wp_settings_font_size') || '14',
@@ -1584,14 +1590,76 @@
                 // Settings Methods
                 // ================================
 
-                saveSettings() {
+                applyAISettings(result) {
+                    const settings = this.settings;
+                    settings.aiSaved = result;
+                    settings.aiEditable = result.editable;
+                    settings.aiError = result.error || '';
+                    settings.aiProvider = result.provider || 'anthropic';
+                    settings.aiBaseUrl = result.baseUrl || result.defaults.openaiBaseUrl;
+                    settings.aiModel = result.model || result.defaults.models[settings.aiProvider];
+                    settings.aiWorkspaceId = result.workspaceId || '';
+                    settings.aiApiKey = '';
+                    settings.aiClearKey = false;
+                    settings.aiDirty = false;
+                },
+
+                async loadAISettings() {
+                    try {
+                        const response = await fetch('/api/settings/ai', { cache: 'no-store' });
+                        if (!response.ok) throw new Error('Could not load AI settings.');
+                        if (!this.settings.aiDirty) this.applyAISettings(await response.json());
+                    } catch (error) {
+                        this.settings.aiError = error.message;
+                    }
+                },
+
+                selectAIProvider(provider) {
+                    const settings = this.settings;
+                    const saved = settings.aiSaved;
+                    const selected = provider === saved.provider ? saved : saved.profiles?.[provider];
+                    settings.aiModel = selected?.model || saved.defaults.models[provider];
+                    settings.aiBaseUrl = selected?.baseUrl || saved.defaults.openaiBaseUrl;
+                    settings.aiWorkspaceId = selected?.workspaceId || '';
+                    settings.aiApiKey = '';
+                    settings.aiClearKey = false;
+                    settings.aiDirty = true;
+                },
+
+                async saveSettings() {
                     this.settings.isSaving = true;
                     try {
-                        // Save all settings to localStorage
-                        localStorage.setItem('wp_settings_ai_provider', this.settings.aiProvider);
-                        localStorage.setItem('wp_settings_api_key', this.settings.apiKey);
-                        localStorage.setItem('wp_settings_openai_key', this.settings.openaiKey);
-                        localStorage.setItem('wp_settings_anthropic_key', this.settings.anthropicKey);
+                        const settings = this.settings;
+                        if (settings.aiDirty && settings.aiEditable) {
+                            const previous = settings.aiSaved;
+                            const response = await fetch('/api/settings/ai', {
+                                method: 'PUT',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    provider: settings.aiProvider,
+                                    baseUrl: settings.aiBaseUrl,
+                                    model: settings.aiModel,
+                                    workspaceId: settings.aiWorkspaceId,
+                                    apiKey: settings.aiApiKey,
+                                    clearKey: settings.aiClearKey
+                                })
+                            });
+                            const result = await response.json();
+                            if (!response.ok || result.status !== 'success') {
+                                settings.aiError = result.error || 'Could not save AI settings.';
+                                throw new Error(settings.aiError);
+                            }
+                            if (settings.aiApiKey || settings.aiClearKey) {
+                                localStorage.removeItem('wp_settings_' + settings.aiProvider + '_key');
+                            }
+                            if (settings.aiApiKey || settings.aiClearKey || ['provider', 'baseUrl', 'model', 'workspaceId'].some(
+                                field => previous[field] !== result[field]
+                            )) {
+                                this.chatData.messages = [];
+                                this.chatData.currentSessionId = null;
+                            }
+                            this.applyAISettings(result);
+                        }
                         localStorage.setItem('wp_settings_auto_save', this.settings.autoSave);
                         localStorage.setItem('wp_settings_code_theme', this.settings.codeTheme);
                         localStorage.setItem('wp_settings_font_size', this.settings.fontSize);
@@ -1640,7 +1708,7 @@
                     }
 
                     // Load integration status
-                    await this.loadChatStatus();
+                    await Promise.all([this.loadChatStatus(), this.loadAISettings()]);
 
                     // Load initial data
                     this.loadTabData(this.activeTab);

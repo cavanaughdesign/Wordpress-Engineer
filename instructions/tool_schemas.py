@@ -1033,5 +1033,95 @@ tools = [
                 }
             }
         }
+    },
+    {
+        "name": "scaffold_wp_api_feature",
+        "description": "Scaffold a modern WordPress 6.7-7.2 API feature pattern (Abilities API, Interactivity API block, Block Bindings source, SVG Icon Registration API, or Secrets API wrapper).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "feature": {
+                    "type": "string",
+                    "enum": [
+                        "abilities_api",
+                        "interactivity_block",
+                        "block_binding",
+                        "svg_icon_set",
+                        "secrets_config"
+                    ],
+                    "description": "Which modern WordPress API pattern to generate."
+                },
+                "namespace": {
+                    "type": "string",
+                    "description": "Plugin/theme namespace or slug (e.g., 'my-plugin')."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "Feature/ability/block/binding/icon name slug (e.g., 'sync-posts')."
+                },
+                "output_dir": {
+                    "type": "string",
+                    "description": "Optional directory path to write the generated files."
+                }
+            },
+            "required": ["feature", "namespace", "name"]
+        }
+    },
+    {
+        "name": "mcp_list_servers",
+        "description": "List configured MCP (Model Context Protocol) servers with secrets redacted.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "config_path": {
+                    "type": "string",
+                    "description": "Optional path to mcp_servers.json."
+                }
+            }
+        }
+    },
+    {
+        "name": "mcp_list_tools",
+        "description": "List tools exposed by a configured MCP server (filtered by allowed_tools if set).",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "server_name": {
+                    "type": "string",
+                    "description": "Server key from mcp_servers.json."
+                },
+                "config_path": {
+                    "type": "string",
+                    "description": "Optional path to mcp_servers.json."
+                }
+            },
+            "required": ["server_name"]
+        }
+    },
+    {
+        "name": "mcp_call_tool",
+        "description": "Call an allowed tool on a configured MCP server with explicit timeout enforcement.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "server_name": {
+                    "type": "string",
+                    "description": "Server key from mcp_servers.json."
+                },
+                "tool_name": {
+                    "type": "string",
+                    "description": "Name of the MCP tool to invoke."
+                },
+                "arguments": {
+                    "type": "object",
+                    "description": "JSON arguments object to pass to the MCP tool."
+                },
+                "config_path": {
+                    "type": "string",
+                    "description": "Optional path to mcp_servers.json."
+                }
+            },
+            "required": ["server_name", "tool_name"]
+        }
     }
 ]

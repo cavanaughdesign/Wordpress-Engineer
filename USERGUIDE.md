@@ -17,7 +17,7 @@ This guide provides detailed instructions on how to set up and use the WordPress
 
 Before you begin, ensure you have the following installed:
 
-- Python 3.7 or higher
+- Python 3.11 recommended for the pinned dependencies
 - A local WordPress development environment (e.g., Local by Flywheel, XAMPP, MAMP, Docker)
 - Composer (for PHP dependency management, if needed)
 - npm or yarn (for JavaScript dependency management, if needed)
@@ -60,6 +60,7 @@ Before you begin, ensure you have the following installed:
 
 ## 3. Configuration
 
+- **AI provider.** Use native Anthropic or an OpenAI-compatible endpoint with OpenAI, OpenRouter, Gemini, Ollama, LM Studio, or another provider. The CLI reads `LLM_PROVIDER`, `MAINMODEL`, and the endpoint and key variables from [.env.example](.env.example). In the local web app, open **Settings → API Configuration** to save the provider and model. Browser-entered keys use the operating system's credential store. See [Model Configuration](README.md#model-configuration) for endpoint examples.
 - **WordPress Path:** Ensure the agent is configured with the correct path to your WordPress installation. This is often done via an environment variable or a configuration file.
 - **RAG Database:** The agent uses a RAG database for WordPress knowledge. This database will be initialized automatically on first run. You may need to import documentation or code snippets into it.
 

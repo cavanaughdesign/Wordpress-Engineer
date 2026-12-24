@@ -410,7 +410,7 @@ class FTPManager:
             # Get file size for progress tracking (if possible)
             try:
                 file_size = ftp.size(remote_path)
-            except:
+            except (ftplib.all_errors, OSError):
                 file_size = 0  # Unknown size
             
             with Progress(
@@ -904,7 +904,7 @@ class FTPManager:
             # Create theme directory on server
             try:
                 ftp.mkd(theme_remote_path)
-            except:
+            except (ftplib.all_errors, OSError):
                 # Directory might already exist
                 pass
             
@@ -934,7 +934,7 @@ class FTPManager:
                         
                         try:
                             ftp.mkd(remote_dir)
-                        except:
+                        except (ftplib.all_errors, OSError):
                             # Directory might already exist
                             pass
                     
@@ -1022,7 +1022,7 @@ class FTPManager:
             # Create plugin directory on server
             try:
                 ftp.mkd(plugin_remote_path)
-            except:
+            except (ftplib.all_errors, OSError):
                 # Directory might already exist
                 pass
             
@@ -1052,7 +1052,7 @@ class FTPManager:
                         
                         try:
                             ftp.mkd(remote_dir)
-                        except:
+                        except (ftplib.all_errors, OSError):
                             # Directory might already exist
                             pass
                     
@@ -1209,6 +1209,7 @@ class FTPManager:
                 directories = []
                 
                 def process_line(line):
+                    nonlocal total_files
                     parts = line.split()
                     if len(parts) >= 9:
                         name = ' '.join(parts[8:])

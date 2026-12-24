@@ -11,6 +11,8 @@ import logging
 from typing import Dict, Any, Optional, List
 from pathlib import Path
 
+logger = logging.getLogger(__name__)
+
 # Add the parent directory to the Python path to import main.py
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -31,19 +33,10 @@ try:
         tts_enabled
     )
     MAIN_AGENT_AVAILABLE = True
-    print("✓ Main WordPress Engineer agent integration loaded successfully")
-    print("  - Direct chat with Mike available")
-    print("  - Voice input/output capabilities")
-    print("  - Image processing support")
-    print("  - Full tool access")
+    logger.info("Main WordPress Engineer agent integration loaded.")
 except ImportError as e:
-    print(f"⚠ Main agent integration not available: {e}")
-    print("  - Falling back to limited chat functionality")
+    logger.warning("Main agent integration unavailable: %s", e)
     MAIN_AGENT_AVAILABLE = False
-
-# Set up logging
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
 
 class WordPressEngineerChat:
     """Direct chat interface to the WordPress Engineer agent."""
@@ -123,7 +116,7 @@ class WordPressEngineerChat:
             self.session_histories[session_id].append(user_message)
             
             # Call the main agent
-            response, tool_used = await chat_with_mike(message, image_path)
+            response, tool_used = await chat_with_mike(message, image_path, raise_errors=True)
             
             # Add agent response to session history
             agent_message = {

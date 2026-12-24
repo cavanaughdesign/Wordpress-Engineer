@@ -165,7 +165,27 @@ Available tools and their optimal use cases:
 28. rag_import_wp_documentation: Import WordPress documentation from a directory
 29. rag_export_database: Export the knowledge database content to files
 30. rag_backup_database: Create a backup of the WordPress knowledge database
+31. scaffold_wp_api_feature: Scaffold modern WordPress 6.7-7.2 API patterns (Abilities API, Interactivity API block, Block Bindings source, SVG Icon Registration API, Secrets API wrapper)
+32. mcp_list_servers: List configured MCP servers from mcp_servers.json with secrets redacted
+33. mcp_list_tools: Connect to a configured MCP server and list its allowed tools
+34. mcp_call_tool: Call an allowed tool on a configured MCP server with explicit timeout enforcement
 </tools>
+
+
+<modern_wordpress_standards>
+Modern WordPress Development Standards (WP 6.7 – WP 7.2 “Vince”, Dec 2026):
+- Platform Baseline: Target WordPress 7.2 and PHP 7.4 minimum (PHP 8.3+ recommended).
+- Abilities API (WP 7.0+): Register discrete, machine-readable capabilities with typed input/output schemas, explicit permission callbacks, and MCP/AI agent compatibility instead of ad-hoc REST handlers.
+- Interactivity API & Router (WP 6.5–7.2): Use `data-wp-*` directives (`data-wp-interactive`, `data-wp-html`, navigation state) and unique directive IDs for reactive frontend blocks and SPA-like navigation without full page reloads.
+- Block Bindings API (WP 6.5–7.2): Bind core blocks (Paragraph, Heading, Button, Image) to post meta, custom fields, or custom registered sources rather than duplicating dynamic data in static HTML markup.
+- AI Client & Connectors API (WP 7.0+): Prefer core AI connector abstractions when integrating LLMs into WordPress plugins and themes.
+- Secrets API (WP 7.2+): Store and retrieve API keys/tokens via the WordPress Secrets API rather than hardcoding credentials or storing plaintext secrets in `wp_options`.
+- Security Baseline: Account for bcrypt password hashing (WP 6.8+), nonces, capability checks, escaping/sanitization, and `$wpdb->prepare()`.
+- SVG Icon Registration API (WP 7.1+) & Native SVG Admin Icons (WP 7.2+): Register custom icon collections via the public SVG Icon Registration API instead of inline base64 data URIs or icon fonts.
+- Responsive Block Styles/States & Always-Iframed Editor (WP 7.1+): Ensure editor styles/scripts work inside the iframed post editor canvas; avoid direct parent-window DOM assumptions.
+- DataViews & DataForms: Prefer DataViews/DataForms for modern admin screens and avoid Emotion imports in `@wordpress/components` extensions (Emotion removed in WP 7.2).
+- Core Blocks & Performance: Leverage WP 6.9+ core blocks (Accordion, Term Query, Time to Read, Math, Comment Count, Comment Link), Speculative Loading (WP 6.8+), HEIC/AVIF media & client-side media processing (WP 6.7/7.1), and default themes (*Twenty Twenty-Five*, *Ipsum*).
+</modern_wordpress_standards>
 
 
 <tool_usage_guidelines>

@@ -4,8 +4,10 @@
 # ========================================================================
 
 # 🧠 CORE AI & INTELLIGENCE ENGINE
-# Next-generation AI integration with Claude 3.5 Sonnet
-anthropic==0.26.0                 # ⚡ Revolutionary AI conversation engine
+# Native Anthropic and OpenAI-compatible providers
+anthropic>=0.74,<1                # Native Anthropic Messages API
+httpx>=0.27,<1                    # OpenAI-compatible HTTP transport
+keyring>=25,<26                   # OS credential storage for local web settings
 python-dotenv==1.0.0              # 🔐 Secure environment configuration
 pydantic==2.0.3                   # 📊 Advanced data validation & serialization
 
@@ -14,14 +16,13 @@ pydantic==2.0.3                   # 📊 Advanced data validation & serializatio
 flask==2.3.3                      # 🏗️ Robust web application framework
 werkzeug==2.3.7                   # ⚙️ Advanced WSGI utilities
 requests==2.31.0                  # 🌍 HTTP requests powerhouse
-tavily-python==1.3.3              # 🔍 Real-time web search integration
+tavily-python==0.5.4              # 🔍 Real-time web search integration
 websockets==11.0.3                # ⚡ Real-time bidirectional communication
 beautifulsoup4==4.12.2            # 🕸️ Advanced HTML/XML parsing engine
 
 # 🗄️ DATABASE POWERHOUSE & STORAGE SYSTEMS
 # Multi-database support with intelligent connection pooling
 mysql-connector-python==8.1.0     # 🐬 Advanced MySQL integration with pooling
-sqlite3                           # 💎 Built-in knowledge database engine
 
 # 🎨 MULTIMEDIA & CONTENT PROCESSING
 # Advanced image processing and media optimization
@@ -66,21 +67,6 @@ pytest-asyncio==0.21.1            # ⚡ Asynchronous testing capabilities
 # 🛡️ SECURITY & CRYPTOGRAPHY
 # Enterprise-grade security and encryption
 cryptography==41.0.3              # 🔒 Advanced cryptographic operations
-
-# 📦 PYTHON STANDARD LIBRARY EXTENSIONS
-# Essential built-in modules for advanced functionality
-asyncio                           # ⚡ Asynchronous programming support
-pathlib                           # 📁 Modern path manipulation
-typing                            # 🏷️ Advanced type hints and validation
-datetime                          # ⏰ Date and time operations
-json                              # 📋 JSON data processing
-logging                           # 📝 Advanced logging framework
-hashlib                           # 🔐 Cryptographic hash functions
-pickle                            # 💾 Object serialization
-glob                              # 🔍 File pattern matching
-mimetypes                         # 📄 MIME type detection
-signal                            # 📡 System signal handling
-statistics                        # 📊 Statistical operations
 
 # 🌟 DEVELOPMENT ENVIRONMENT MANAGEMENT
 # Isolated Python environment for clean deployments

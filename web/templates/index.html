@@ -265,6 +265,9 @@
                                 <i class="fas fa-circle text-xs mr-1"></i>Ready to connect
                             </span>
                         </p>
+                        <p class="text-xs text-gray-500 dark:text-gray-400"
+                            x-show="settings.aiSaved?.model"
+                            x-text="settings.aiSaved?.model + (settings.aiSaved?.ready ? '' : ' · configuration required')"></p>
                     </div>
                 </div>
                 <div class="flex items-center space-x-2">
@@ -1366,26 +1369,58 @@ new Example_Plugin();
                     <i class="fas fa-key text-blue-500 mr-2"></i>
                     API Configuration
                 </h4>
-                <div class="space-y-4">
+                <p x-show="settings.aiError" x-text="settings.aiError" role="alert"
+                    class="text-sm text-red-600 dark:text-red-400 mb-3"></p>
+                <p x-show="settings.aiSaved && !settings.aiEditable" class="text-sm text-gray-500 mb-3">
+                    Open WordPress Engineer on localhost to edit the AI provider.
+                </p>
+                <fieldset class="space-y-4" :disabled="!settings.aiEditable || settings.isSaving || chatData.isLoading"
+                    @input="settings.aiDirty = true">
                     <div>
-                        <label class="block text-sm font-medium mb-2">AI Provider</label>
-                        <select x-model="settings.aiProvider"
+                        <label for="ai-provider" class="block text-sm font-medium mb-2">AI Provider</label>
+                        <select id="ai-provider" x-model="settings.aiProvider" @change="selectAIProvider($event.target.value)"
                             class="w-full px-3 py-2 border border-gray-300 dark:border-dark-600 rounded-lg bg-white dark:bg-dark-700 text-gray-900 dark:text-white">
-                            <option value="anthropic">Anthropic (Claude)</option>
-                            <option value="openai">OpenAI (GPT)</option>
+                            <option value="anthropic">Anthropic (native Messages API)</option>
+                            <option value="openai">OpenAI-compatible</option>
                         </select>
                     </div>
-                    <div x-show="settings.aiProvider === 'anthropic'">
-                        <label class="block text-sm font-medium mb-2">Anthropic API Key</label>
-                        <input type="password" x-model="settings.anthropicKey" placeholder="sk-ant-..."
-                            class="w-full px-3 py-2 border border-gray-300 dark:border-dark-600 rounded-lg bg-white dark:bg-dark-700 text-gray-900 dark:text-white">
-                    </div>
                     <div x-show="settings.aiProvider === 'openai'">
-                        <label class="block text-sm font-medium mb-2">OpenAI API Key</label>
-                        <input type="password" x-model="settings.openaiKey" placeholder="sk-..."
+                        <label for="ai-base-url" class="block text-sm font-medium mb-2">Base URL</label>
+                        <input id="ai-base-url" type="url" x-model="settings.aiBaseUrl" maxlength="1024"
+                            placeholder="https://api.openai.com/v1"
+                            class="w-full px-3 py-2 border border-gray-300 dark:border-dark-600 rounded-lg bg-white dark:bg-dark-700 text-gray-900 dark:text-white">
+                        <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
+                            Use the provider's API base URL. For a local server like Ollama, use http://127.0.0.1:11434/v1.
+                        </p>
+                    </div>
+                    <div x-show="settings.aiProvider === 'openai' && settings.aiBaseUrl.trim().replace(/\/+$/, '') === 'https://api.anthropic.com/v1'">
+                        <label for="ai-workspace" class="block text-sm font-medium mb-2">Anthropic workspace ID (optional)</label>
+                        <input id="ai-workspace" x-model="settings.aiWorkspaceId" maxlength="256"
                             class="w-full px-3 py-2 border border-gray-300 dark:border-dark-600 rounded-lg bg-white dark:bg-dark-700 text-gray-900 dark:text-white">
                     </div>
-                </div>
+                    <div>
+                        <label for="ai-model" class="block text-sm font-medium mb-2">Model ID</label>
+                        <input id="ai-model" x-model="settings.aiModel" maxlength="160"
+                            class="w-full px-3 py-2 border border-gray-300 dark:border-dark-600 rounded-lg bg-white dark:bg-dark-700 text-gray-900 dark:text-white">
+                    </div>
+                    <div>
+                        <label for="ai-api-key" class="block text-sm font-medium mb-2">API key</label>
+                        <input id="ai-api-key" type="password" x-model="settings.aiApiKey" maxlength="1024"
+                            autocomplete="new-password" placeholder="Leave blank to keep the current key"
+                            :disabled="settings.aiSaved?.credentialStorage === false || settings.aiClearKey"
+                            class="w-full px-3 py-2 border border-gray-300 dark:border-dark-600 rounded-lg bg-white dark:bg-dark-700 text-gray-900 dark:text-white">
+                        <p class="text-sm text-gray-500 dark:text-gray-400 mt-1"
+                            x-text="settings.aiSaved?.credentialStorage === false
+                                ? 'Set the API key in .env. System credential storage is unavailable.'
+                                : 'Keys are saved in system credential storage for the selected endpoint. Local endpoints can run without a key.'"></p>
+                        <label class="flex items-center gap-2 mt-2 text-sm"
+                            x-show="settings.aiSaved?.hasSavedKey && settings.aiSaved?.provider === settings.aiProvider
+                                && (settings.aiProvider === 'anthropic' || settings.aiSaved?.baseUrl === settings.aiBaseUrl)">
+                            <input type="checkbox" x-model="settings.aiClearKey" :disabled="!!settings.aiApiKey">
+                            Remove saved API key
+                        </label>
+                    </div>
+                </fieldset>
             </div>
 
             <!-- WordPress Configuration -->
@@ -1495,7 +1530,7 @@ new Example_Plugin();
         </div>
 
         <div class="mt-8 pt-6 border-t border-gray-200 dark:border-dark-700">
-            <button @click="saveSettings()" :disabled="settings.isSaving"
+            <button @click="saveSettings()" :disabled="settings.isSaving || chatData.isLoading"
                 :class="settings.isSaving ? 'bg-gray-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'"
                 class="px-6 py-2 text-white rounded-lg transition-colors">
                 <i :class="settings.isSaving ? 'fas fa-spinner fa-spin' : 'fas fa-save'" class="mr-2"></i>

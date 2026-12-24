@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "wordpress-site": {
+      "transport": "streamable_http",
+      "url": "https://example.com/wp-json/mcp/v1",
+      "headers": {
+        "Authorization": "Bearer ${WP_MCP_TOKEN}"
+      },
+      "timeout": 30,
+      "allowed_tools": [
+        "core/get-site-info",
+        "my-plugin/sync-posts"
+      ]
+    },
+    "local-helper": {
+      "transport": "stdio",
+      "command": "python",
+      "args": ["path/to/local_mcp_server.py"],
+      "env": {
+        "API_TOKEN": "${LOCAL_MCP_TOKEN}"
+      },
+      "timeout": 30
+    }
+  }
+}

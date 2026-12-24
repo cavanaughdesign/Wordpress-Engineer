@@ -39,7 +39,7 @@ class WordPressAIGenerator:
     async def generate_plugin_with_claude(self, plugin_name: str, description: str, 
                                         complexity: str = "simple") -> Dict[str, Any]:
         """
-        Generate a WordPress plugin using Claude AI and the WordPress Engineer.
+        Generate a WordPress plugin using the configured AI provider and the WordPress Engineer.
         
         Args:
             plugin_name: Name of the plugin
@@ -75,7 +75,7 @@ class WordPressAIGenerator:
             """
             
             # Use the chat_with_mike function to generate the plugin
-            response, _ = await chat_with_mike(prompt)
+            response, _ = await chat_with_mike(prompt, raise_errors=True)
             
             # Also create the basic structure using the direct tool
             basic_result = await execute_tool("create_wordpress_plugin", {"plugin_name": plugin_name})
@@ -91,7 +91,7 @@ class WordPressAIGenerator:
             }
             
         except Exception as e:
-            logger.error(f"Error generating plugin with Claude: {str(e)}")
+            logger.error(f"Error generating plugin with AI: {str(e)}")
             return {
                 "status": "error",
                 "message": f"Failed to generate plugin: {str(e)}",
@@ -102,7 +102,7 @@ class WordPressAIGenerator:
     async def generate_theme_with_claude(self, theme_name: str, description: str, 
                                        style: str = "modern") -> Dict[str, Any]:
         """
-        Generate a WordPress theme using Claude AI and the WordPress Engineer.
+        Generate a WordPress theme using the configured AI provider and the WordPress Engineer.
         
         Args:
             theme_name: Name of the theme
@@ -139,7 +139,7 @@ class WordPressAIGenerator:
             """
             
             # Use the chat_with_mike function to generate the theme
-            response, _ = await chat_with_mike(prompt)
+            response, _ = await chat_with_mike(prompt, raise_errors=True)
             
             # Also create the basic structure using the direct tool
             basic_result = await execute_tool("create_block_theme", {
@@ -161,7 +161,7 @@ class WordPressAIGenerator:
             }
             
         except Exception as e:
-            logger.error(f"Error generating theme with Claude: {str(e)}")
+            logger.error(f"Error generating theme with AI: {str(e)}")
             return {
                 "status": "error",
                 "message": f"Failed to generate theme: {str(e)}",
@@ -196,7 +196,7 @@ class WordPressAIGenerator:
             """
             
             # Use the chat_with_mike function for AI-powered analysis
-            response, _ = await chat_with_mike(prompt)
+            response, _ = await chat_with_mike(prompt, raise_errors=True)
             
             # Also run the direct security tool
             security_result = await execute_tool("secure_wordpress_installation", {"wp_path": wp_path})
@@ -246,7 +246,7 @@ class WordPressAIGenerator:
             """
             
             # Use the chat_with_mike function for AI-powered optimization
-            response, _ = await chat_with_mike(prompt)
+            response, _ = await chat_with_mike(prompt, raise_errors=True)
             
             return {
                 "status": "success",
@@ -298,7 +298,7 @@ class WordPressAIGenerator:
             """
             
             # Use the chat_with_mike function for enhanced analysis
-            response, _ = await chat_with_mike(prompt)
+            response, _ = await chat_with_mike(prompt, raise_errors=True)
             
             return {
                 "status": "success",

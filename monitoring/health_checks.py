@@ -46,7 +46,7 @@ class HealthMonitor:
             with db_manager.get_connection() as conn:
                 cursor = conn.cursor()
                 cursor.execute("SELECT 1")
-                result = cursor.fetchone()
+                cursor.fetchone()
                 
                 return {
                     'status': 'healthy',

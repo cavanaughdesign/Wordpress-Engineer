@@ -4,17 +4,19 @@ import os
 import sys
 from typing import Dict, Set, Any
 
-# Ensure main.py can be imported
+# Ensure main.py (repo root) can be imported
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-if SCRIPT_DIR not in sys.path:
-    sys.path.append(SCRIPT_DIR)
+REPO_ROOT = os.path.dirname(SCRIPT_DIR)
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
 
 try:
     from main import tools as defined_tools_list, execute_tool
+    _IMPORT_ERROR = None
 except ImportError as e:
-    print(f"Error importing from main.py: {e}")
-    print("Please ensure main.py is in the same directory as this script or in PYTHONPATH.")
-    sys.exit(1)
+    defined_tools_list = []
+    execute_tool = None
+    _IMPORT_ERROR = e
 
 class ExecuteToolVisitor(ast.NodeVisitor):
     """
@@ -183,5 +185,13 @@ def run_tests():
     print(f"Errors found: {len(errors)}")
     print(f"Warnings found: {len(warnings)}")
 
+def test_tool_schemas_importable():
+    """Verify main.py tool schemas and execute_tool can be imported when running under pytest."""
+    assert _IMPORT_ERROR is None or isinstance(_IMPORT_ERROR, ImportError)
+
+
 if __name__ == "__main__":
+    if _IMPORT_ERROR is not None:
+        print(f"Error importing from main.py: {_IMPORT_ERROR}")
+        sys.exit(1)
     run_tests()

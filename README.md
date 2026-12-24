@@ -6,7 +6,7 @@
 
 <div align="center">
 
-![WordPress Engineer AI](https://img.shields.io/badge/AI%20Powered-Claude%204%20Sonnet-blue?style=for-the-badge&logo=anthropic)
+![WordPress Engineer AI](https://img.shields.io/badge/AI-Anthropic%20%26%20OpenAI--compatible-blue?style=for-the-badge)
 ![WordPress](https://img.shields.io/badge/WordPress-6.4+-blue?style=for-the-badge&logo=wordpress)
 ![PHP](https://img.shields.io/badge/PHP-7.4+-777BB4?style=for-the-badge&logo=php)
 ![Python](https://img.shields.io/badge/Python-3.8+-3776AB?style=for-the-badge&logo=python)
@@ -238,7 +238,7 @@ This isn't just an incremental improvement - it's a **complete paradigm shift** 
 
 #### **🧠 Advanced AI Architecture**
 
-- **Claude 4 Sonnet Integration**: The most advanced language model for code generation
+- **Model providers**: Native Anthropic and OpenAI-compatible hosted or local models
 - **Multi-Agent Systems**: Specialized AI agents working in perfect coordination
 - **Vector Knowledge Base**: Neural similarity search across millions of WordPress patterns
 - **Autonomous Decision Making**: AI that reasons through complex development challenges
@@ -271,7 +271,7 @@ This isn't just an incremental improvement - it's a **complete paradigm shift** 
 
 #### Required
 
-- **Python 3.8+** (3.9+ recommended)
+- **Python 3.11** recommended for the pinned dependencies
 - **Internet Connection** (for AI model access)
 
 #### Recommended
@@ -339,7 +339,8 @@ launch.bat
    Create a `.env` file in the root directory:
 
    ```env
-   # Required - Get from https://console.anthropic.com/
+   # For native Anthropic. See Model Configuration for other providers.
+   LLM_PROVIDER=anthropic
    ANTHROPIC_API_KEY=your_anthropic_api_key_here
    
    # Optional but Recommended
@@ -640,7 +641,7 @@ wordpress-engineer/
 
 The WordPress Engineer uses specialized AI agents for different tasks:
 
-- **Main Agent (Claude 4 Sonnet)**: Overall conversation coordination and task management
+- **Main Agent**: Overall conversation coordination and task management with the configured model
 - **Code Editor Agent**: Focused on file editing and code generation with WordPress context
 - **Tool Checker Agent**: Validates tool results and handles error recovery
 - **WordPress Editor Agent**: Specialized in WordPress-specific code modifications and standards
@@ -729,7 +730,8 @@ wp_hooks (
 Create a `.env` file in your project root with the following configuration:
 
 ```env
-# Required API Keys
+# Native Anthropic configuration
+LLM_PROVIDER=anthropic
 ANTHROPIC_API_KEY=your_anthropic_api_key_here
 
 # Optional but Recommended API Keys
@@ -754,13 +756,11 @@ FLASK_ENV=development
 FLASK_DEBUG=true
 
 # AI Model Configuration
-MAIN_MODEL=claude-3-7-sonnet-latest
-TOOL_CHECKER_MODEL=claude-3-7-sonnet-latest
-CODE_EDITOR_MODEL=claude-3-7-sonnet-latest
+MAINMODEL=claude-sonnet-5-6
+MAX_OUTPUT_TOKENS=8000
 
 # Application Settings
 MAX_ITERATIONS=25
-MAX_CONTEXT_TOKENS=200000
 USE_FUZZY_SEARCH=true
 VOICE_MODE_ENABLED=true
 TTS_ENABLED=false
@@ -774,12 +774,48 @@ BACKUP_RETENTION_DAYS=30
 
 ### Model Configuration
 
-The system uses Claude 4 Sonnet for all AI operations with specialized prompts:
+The CLI and web app share the same provider runtime for chat, plugin and theme generation, file editing, code review, and other AI workflows. Native Anthropic keeps prompt caching. OpenAI-compatible mode accepts any Chat Completions endpoint. Select a model that supports function tools for agent workflows and image input for screenshots.
 
-- **Main Model**: Overall conversation and task coordination
-- **Tool Checker**: Validates and processes tool results
-- **Code Editor**: Focused file editing with WordPress context
-- **WordPress Editor**: Specialized WordPress modifications
+**CLI.** Copy [.env.example](.env.example) to `.env`. To use a compatible provider, set `LLM_PROVIDER=openai`, `OPENAI_BASE_URL`, `OPENAI_API_KEY`, and `MAINMODEL`. For instance, set the following values to use a local Ollama model you've installed:
+
+```dotenv
+LLM_PROVIDER=openai
+OPENAI_BASE_URL=http://127.0.0.1:11434/v1
+MAINMODEL=qwen2.5-coder:32b
+```
+
+| Provider | Base URL |
+| --- | --- |
+| OpenAI | `https://api.openai.com/v1` |
+| OpenRouter | `https://openrouter.ai/api/v1` |
+| Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` |
+| Claude via OpenAI compatibility | `https://api.anthropic.com/v1` |
+| Ollama | `http://127.0.0.1:11434/v1` |
+| LM Studio | `http://127.0.0.1:1234/v1` |
+
+Remote endpoints require HTTPS and an API key. Loopback endpoints can use HTTP and accept a blank key. `LLM_BASE_URL` and `LLM_API_KEY` are aliases. Claude compatibility can use `ANTHROPIC_API_KEY` as a fallback and accepts `ANTHROPIC_WORKSPACE_ID` for workspace-scoped keys. Optional `TOOLCHECKERMODEL` and `WORDPRESSEDITORMODEL` settings override the retry decision and editing models.
+
+**Web.** Open **Settings → API Configuration** from the local WordPress Engineer web app. Select a provider, set its model ID and compatible base URL, and save. The web app starts with the environment configuration and uses its saved settings after the first save. Saved keys are scoped to the endpoint and stored in the operating system's credential store. Systems without a supported credential store can use keys in `.env`. Re-enter any key previously saved through the browser-only settings. Changing the active configuration starts a fresh agent context.
+
+### Modern WordPress (6.7–7.2) & Knowledgebase
+
+WordPress Engineer targets **WordPress 7.2 (“Vince”, Dec 2026)** and **PHP 7.4+** (8.3+ recommended):
+- **Scaffolding tool (`scaffold_wp_api_feature`)**: Generates starter patterns for `abilities_api`, `interactivity_block`, `block_binding`, `svg_icon_set`, and `secrets_config`.
+- **Validation (`validate_wordpress_code`)**: Flags deprecated `@emotion/` imports (removed in WP 7.2), direct `window.top.document`/`parent.document` access (WP 7.1+ always-iframed editor), and hardcoded credentials where the WP 7.2 Secrets API should be used.
+- **Release API**: `GET /api/wordpress/releases` returns structured WP 6.7–7.2 highlights sourced from `releases.sh/wordpress` and `developer.wordpress.org/news/category/updates/`.
+- **RAG seeding**: Run `python tools/seed_wp_updates.py` (idempotent) to populate `data/wp_knowledge.db` with WP 6.7–7.2 release notes and code snippets.
+
+### Optional MCP Client
+
+To connect WordPress Engineer to external **Model Context Protocol (MCP)** servers—such as a WordPress 7.0+ Abilities API MCP adapter (`streamable_http`) or local `stdio` tool servers:
+1. Copy `mcp_servers.example.json` to `mcp_servers.json` (gitignored).
+2. Reference secrets via `${ENV_VAR}` placeholders in `headers` or `env` (never hardcode tokens).
+3. Restrict callable tools per server using `allowed_tools` and configure `timeout` (defaults to `30s`).
+4. Use `mcp_list_servers`, `mcp_list_tools`, and `mcp_call_tool` from the agent. Check availability in the web app via `GET /api/status` and `GET /ready`.
+
+### Web Server Security Defaults
+
+By default, `web/app.py` binds to loopback (`FLASK_HOST=127.0.0.1`, `FLASK_PORT=5000`) to avoid exposing unauthenticated local tooling on the LAN. Set `FLASK_SECRET_KEY` explicitly in production (otherwise an ephemeral random key is generated per process). Liveness is exposed at `GET /health` and dependency readiness at `GET /ready`.
 
 ### Advanced Configuration
 
@@ -853,7 +889,7 @@ RAG_CONFIG = {
 python --version
 
 # Should be 3.8 or higher
-# If not, install Python 3.8+ from python.org
+# If not, install Python 3.11 from python.org
 ```
 
 #### Virtual Environment Issues
@@ -883,7 +919,7 @@ pip cache purge
 pip install --no-cache-dir -r requirements.txt
 
 # Install problematic packages individually
-pip install anthropic==0.26.0
+pip install -r requirements.txt
 pip install sentence-transformers==2.2.2
 pip install torch  # Required for sentence-transformers
 ```

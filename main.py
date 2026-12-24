@@ -6,7 +6,7 @@ import base64
 from PIL import Image
 import io
 import re
-from anthropic import Anthropic, APIStatusError, APIError
+from anthropic import APIStatusError, APIError
 import difflib
 import time
 from rich.console import Console
@@ -32,10 +32,18 @@ from typing import Tuple, List, Optional, Dict, Any
 import mimetypes
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn
 import subprocess
+import shlex
 import shutil
 from typing import AsyncIterable
 # Add this import at the top of the file
 from tools.rag_database import RAGDatabase
+from tools.llm_provider import environment_config, llm_scope, model_request
+from tools.mcp_client import (
+    mcp_list_servers,
+    mcp_list_tools,
+    mcp_call_tool,
+    MCP_AVAILABLE,
+)
 from instructions.system_prompts import BASE_SYSTEM_PROMPT
 from instructions.tool_schemas import tools
 
@@ -561,8 +569,8 @@ def save_chat():
         logging.error(f"Error saving chat history: {str(e)}")
         return "error_saving_chat.json"
 
-def reset_conversation():
-    """Placeholder function to reset conversation history."""
+def clear_agent_context():
+    """Clear the messages and file context held by the agent."""
     global conversation_history, file_contents, code_editor_memory, code_editor_files, wordpress_editor_memory, wordpress_editor_files
     conversation_history = []
     file_contents = {}
@@ -570,7 +578,9 @@ def reset_conversation():
     code_editor_files = set()
     wordpress_editor_memory = []
     wordpress_editor_files = set()
-    logging.info("Conversation has been reset.")
+    for usage in (main_model_tokens, tool_checker_tokens, code_editor_tokens,
+                  code_execution_tokens, wordpress_editor_tokens, wordpress_analysis_tokens):
+        usage.update(dict.fromkeys(usage, 0))
 
 def process_voice_command(command):
     if command in VOICE_COMMANDS:
@@ -611,11 +621,8 @@ def setup_virtual_environment() -> Tuple[str, str]:
         raise
 
 
-# Initialize the Anthropic client
-client = Anthropic(api_key="your-anthropic-api-key")
-
-# Initialize the Tavily client
-tavily = TavilyClient(api_key="")
+tavily_api_key = os.environ.get("TAVILY_API_KEY", "")
+tavily = TavilyClient(api_key=tavily_api_key) if tavily_api_key else None
 
 console = Console()
 
@@ -624,7 +631,7 @@ main_model_tokens = {'input': 0, 'output': 0, 'cache_write': 0, 'cache_read': 0}
 tool_checker_tokens = {'input': 0, 'output': 0, 'cache_write': 0, 'cache_read': 0}
 code_editor_tokens = {'input': 0, 'output': 0, 'cache_write': 0, 'cache_read': 0}
 code_execution_tokens = {'input': 0, 'output': 0, 'cache_write': 0, 'cache_read': 0}
-wordpress_analysis_tokens = {'input': 0, 'output': 0, 'cache_creation': 0, 'cache_read': 0} # Added missing variable
+wordpress_analysis_tokens = {'input': 0, 'output': 0, 'cache_write': 0, 'cache_read': 0}
 USE_FUZZY_SEARCH = True
 
 # Set up the conversation memory (maintains context for MAINMODEL)
@@ -657,13 +664,7 @@ running_processes = {}
 # Constants
 CONTINUATION_EXIT_PHRASE = "AUTOMODE_COMPLETE"
 MAX_CONTINUATION_ITERATIONS = 25
-MAX_CONTEXT_TOKENS = 200000  # Reduced to 200k tokens for context window
 
-MAINMODEL = "claude-3-7-sonnet-latest"
-TOOLCHECKERMODEL = "claude-3-7-sonnet-latest"
-CODEEDITORMODEL = "claude-3-7-sonnet-latest"
-CODEEXECUTIONMODEL = "claude-3-7-sonnet-latest"
-WORDPRESSEDITORMODEL = "claude-3-7-sonnet-latest" 
 
 # System prompts
 # Update the BASE_SYSTEM_PROMPT to include RAG capabilities
@@ -1361,9 +1362,8 @@ async def generate_edit_instructions(file_path, file_content, instructions, proj
         IMPORTANT: ONLY RETURN CODE INSIDE THE <SEARCH> AND <REPLACE> TAGS. DO NOT INCLUDE ANY OTHER TEXT, COMMENTS, or Explanations.
         """
     
-        response = client.beta.prompt_caching.messages.create(
-            model=WORDPRESSEDITORMODEL,
-            max_tokens=8000,
+        response = model_request(
+            model_role="editor",
             system=[
                 {
                     "type": "text",
@@ -1374,23 +1374,10 @@ async def generate_edit_instructions(file_path, file_content, instructions, proj
             messages=[
                 {"role": "user", "content": "Generate SEARCH/REPLACE blocks for the necessary WordPress changes."}
             ],
-            extra_headers={"anthropic-beta": "prompt-caching-2024-07-31"}
         )
     
-        wordpress_editor_tokens['input'] += response.usage.input_tokens
-        wordpress_editor_tokens['output'] += response.usage.output_tokens
-        wordpress_editor_tokens['cache_write'] = response.usage.cache_creation_input_tokens
-        wordpress_editor_tokens['cache_read'] = response.usage.cache_read_input_tokens
-    
-        ai_response_text = response.content[0].text
-    
-        if isinstance(ai_response_text, list):
-            ai_response_text = ' '.join(
-                item['text'] if isinstance(item, dict) and 'text' in item else str(item)
-                for item in ai_response_text
-            )
-        elif not isinstance(ai_response_text, str):
-            ai_response_text = str(ai_response_text)
+        record_model_usage(wordpress_editor_tokens, response.usage)
+        ai_response_text = response.text
     
         try:
             if not validate_ai_response(ai_response_text):
@@ -1757,13 +1744,19 @@ def stop_process(process_id):
     else:
         return f"No running process found with ID {process_id}."
 
-def run_shell_command(command):
+def run_shell_command(command, timeout: int = 60):
     try:
-        result = subprocess.run(command, shell=True, check=True, text=True, capture_output=True)
+        result = subprocess.run(
+            command, shell=True, check=True, text=True, capture_output=True, timeout=timeout
+        )
         return {
             "stdout": result.stdout,
             "stderr": result.stderr,
             "return_code": result.returncode
+        }
+    except subprocess.TimeoutExpired:
+        return {
+            "error": f"Command timed out after {timeout} seconds."
         }
     except subprocess.CalledProcessError as e:
         return {
@@ -2200,10 +2193,10 @@ def manage_widgets(widget_id: str, widget_area: str, settings: Dict[str, Any], a
             return False
 
         if "add" in actions:
-            command = f"{wp_cli_path} widget add {widget_id} {widget_area}"
+            cmd = [wp_cli_path, "widget", "add", str(widget_id), str(widget_area)]
             if settings:
-                command += f" --settings='{json.dumps(settings)}'"
-            result = subprocess.run(command, shell=True, capture_output=True, text=True)
+                cmd.append(f"--settings={json.dumps(settings)}")
+            result = subprocess.run(cmd, shell=False, capture_output=True, text=True, timeout=60)
             if result.returncode == 0:
                 logging.info(f"Widget '{widget_id}' added to '{widget_area}'.")
                 return True
@@ -2212,8 +2205,8 @@ def manage_widgets(widget_id: str, widget_area: str, settings: Dict[str, Any], a
                 return False
         
         if "remove" in actions:
-            command = f"{wp_cli_path} widget delete {widget_id} {widget_area}"
-            result = subprocess.run(command, shell=True, capture_output=True, text=True)
+            cmd = [wp_cli_path, "widget", "delete", str(widget_id), str(widget_area)]
+            result = subprocess.run(cmd, shell=False, capture_output=True, text=True, timeout=60)
             if result.returncode == 0:
                 logging.info(f"Widget '{widget_id}' removed from '{widget_area}'.")
                 return True
@@ -2222,10 +2215,10 @@ def manage_widgets(widget_id: str, widget_area: str, settings: Dict[str, Any], a
                 return False
 
         if "update" in actions:
-            command = f"{wp_cli_path} widget update {widget_id} {widget_area}"
+            cmd = [wp_cli_path, "widget", "update", str(widget_id), str(widget_area)]
             if settings:
-                command += f" --settings='{json.dumps(settings)}'"
-            result = subprocess.run(command, shell=True, capture_output=True, text=True)
+                cmd.append(f"--settings={json.dumps(settings)}")
+            result = subprocess.run(cmd, shell=False, capture_output=True, text=True, timeout=60)
             if result.returncode == 0:
                 logging.info(f"Widget '{widget_id}' updated in '{widget_area}'.")
                 return True
@@ -2300,12 +2293,12 @@ def manage_taxonomies(taxonomy_name: str, post_types: List[str], settings: Dict[
             return False
 
         if "register" in actions:
-            command = f"{wp_cli_path} taxonomy create {taxonomy_name}"
+            cmd = [wp_cli_path, "taxonomy", "create", str(taxonomy_name)]
             if post_types:
-                command += f" --object-type={','.join(post_types)}"
+                cmd.append(f"--object-type={','.join(str(pt) for pt in post_types)}")
             if settings:
-                command += f" --args='{json.dumps(settings)}'"
-            result = subprocess.run(command, shell=True, capture_output=True, text=True)
+                cmd.append(f"--args={json.dumps(settings)}")
+            result = subprocess.run(cmd, shell=False, capture_output=True, text=True, timeout=60)
             if result.returncode == 0:
                 logging.info(f"Taxonomy '{taxonomy_name}' registered successfully.")
                 return True
@@ -2318,10 +2311,10 @@ def manage_taxonomies(taxonomy_name: str, post_types: List[str], settings: Dict[
             # Updates usually mean re-registering with new settings or managing terms.
             # For this context, we'll assume updating settings means re-registering.
             # Managing terms would involve separate WP-CLI commands like 'term create/update/delete'.
-            command = f"{wp_cli_path} taxonomy update {taxonomy_name}" # This command might not exist directly
+            cmd = [wp_cli_path, "taxonomy", "update", str(taxonomy_name)]
             if settings:
-                command += f" --args='{json.dumps(settings)}'"
-            result = subprocess.run(command, shell=True, capture_output=True, text=True)
+                cmd.append(f"--args={json.dumps(settings)}")
+            result = subprocess.run(cmd, shell=False, capture_output=True, text=True, timeout=60)
             if result.returncode == 0:
                 logging.info(f"Taxonomy '{taxonomy_name}' updated successfully.")
                 return True
@@ -2330,8 +2323,8 @@ def manage_taxonomies(taxonomy_name: str, post_types: List[str], settings: Dict[
                 return False
 
         if "delete" in actions:
-            command = f"{wp_cli_path} taxonomy delete {taxonomy_name}"
-            result = subprocess.run(command, shell=True, capture_output=True, text=True)
+            cmd = [wp_cli_path, "taxonomy", "delete", str(taxonomy_name)]
+            result = subprocess.run(cmd, shell=False, capture_output=True, text=True, timeout=60)
             if result.returncode == 0:
                 logging.info(f"Taxonomy '{taxonomy_name}' deleted successfully.")
                 return True
@@ -2473,9 +2466,9 @@ async def send_to_ai_for_analysis(code, execution_result):
         IMPORTANT: PROVIDE ONLY YOUR WORDPRESS-FOCUSED ANALYSIS. DO NOT INCLUDE ANY PREFACING STATEMENTS OR EXPLANATIONS OF YOUR ROLE.
         """
 
-        response = client.messages.create(
-            model="claude-3-7-sonnet-latest",
-            max_tokens=2000,
+        response = model_request(
+            model_role="editor",
+            max_tokens=12800,
             system=[
                 {
                     "type": "text",
@@ -2489,15 +2482,8 @@ async def send_to_ai_for_analysis(code, execution_result):
            
         )
 
-        # Update token usage for WordPress analysis
-        wordpress_analysis_tokens['input'] += response.usage.input_tokens
-        wordpress_analysis_tokens['output'] += response.usage.output_tokens
-        wordpress_analysis_tokens['cache_creation'] = response.usage.cache_creation_input_tokens
-        wordpress_analysis_tokens['cache_read'] = response.usage.cache_read_input_tokens
-
-        analysis = response.content[0].text
-
-        return analysis
+        record_model_usage(wordpress_analysis_tokens, response.usage)
+        return response.text
 
     except Exception as e:
         console.print(f"Error in WordPress code analysis: {str(e)}", style="bold red")
@@ -2532,17 +2518,166 @@ Author: AI Developer
 
 def validate_wordpress_code(code):
     issues = []
-    if "<?php" not in code:
+    if "<?php" not in code and not any(
+        marker in code for marker in ["@wordpress/", "store(", "import ", "export "]
+    ):
         issues.append("Missing PHP opening tag")
     if "wp_" in code and not any(hook in code for hook in ["add_action", "add_filter"]):
         issues.append("WordPress function used without proper action/filter hook")
-    if "echo" in code and "esc_html" not in code:
+    if "echo" in code and not any(
+        esc in code for esc in ["esc_html", "esc_attr", "esc_url", "wp_kses"]
+    ):
         issues.append("Potential unescaped output detected")
-    
+    # WP 7.1 / 7.2 modernization checks
+    if "@emotion/" in code or "from 'emotion'" in code or 'from "emotion"' in code:
+        issues.append(
+            "Deprecated Emotion import detected: Emotion was removed from @wordpress/components in WordPress 7.2."
+        )
+    if re.search(r"window\.top\.document|parent\.document", code):
+        issues.append(
+            "Direct parent/top window DOM access detected: post editor is always iframed in WordPress 7.1+."
+        )
+    if re.search(
+        r"(api_key|secret_key|access_token|password)\s*=\s*['\"][A-Za-z0-9_\-]{12,}['\"]",
+        code,
+        re.IGNORECASE,
+    ) and "wp_get_secret" not in code:
+        issues.append(
+            "Hardcoded credential detected: use the WordPress 7.2 Secrets API (wp_get_secret) or environment variables."
+        )
+
     if issues:
         return "Code validation issues:\n" + "\n".join(issues)
     else:
-        return "Code passes basic WordPress validation."
+        return "Code passes modern WordPress (6.7-7.2) validation checks."
+
+
+def scaffold_wp_api_feature(
+    feature: str, namespace: str, name: str, output_dir: Optional[str] = None
+) -> Dict[str, Any]:
+    """Scaffold modern WordPress 6.7-7.2 API patterns."""
+    ns = re.sub(r"[^a-z0-9\-]", "-", namespace.lower()).strip("-") or "my-plugin"
+    slug = re.sub(r"[^a-z0-9\-]", "-", name.lower()).strip("-") or "feature"
+    php_prefix = ns.replace("-", "_")
+    ability_id = f"{ns}/{slug}"
+
+    files: Dict[str, str] = {}
+    if feature == "abilities_api":
+        files[f"{slug}-ability.php"] = (
+            f"<?php\n"
+            f"add_action( 'abilities_api_init', function () {{\n"
+            f"    wp_register_ability( '{ability_id}', array(\n"
+            f"        'label'       => __( '{name}', '{ns}' ),\n"
+            f"        'description' => __( 'Executes {name} via the Abilities API.', '{ns}' ),\n"
+            f"        'input_schema' => array(\n"
+            f"            'type'       => 'object',\n"
+            f"            'properties' => array(\n"
+            f"                'payload' => array( 'type' => 'string', 'default' => '' ),\n"
+            f"            ),\n"
+            f"        ),\n"
+            f"        'execute_callback'    => function ( array $input ) {{\n"
+            f"            return array( 'status' => 'ok', 'ability' => '{ability_id}', 'input' => $input );\n"
+            f"        }},\n"
+            f"        'permission_callback' => function () {{\n"
+            f"            return current_user_can( 'edit_posts' );\n"
+            f"        }},\n"
+            f"    ) );\n"
+            f"}} );\n"
+        )
+    elif feature == "interactivity_block":
+        files["block.json"] = json.dumps(
+            {
+                "$schema": "https://schemas.wp.org/trunk/block.json",
+                "apiVersion": 3,
+                "name": ability_id,
+                "title": name,
+                "category": "widgets",
+                "supports": {"interactivity": True},
+                "render": "file:./render.php",
+                "viewScriptModule": "file:./view.js",
+            },
+            indent=2,
+        )
+        files["render.php"] = (
+            f"<?php\n"
+            f"$context = wp_json_encode( array( 'isOpen' => false ) );\n"
+            f"?>\n"
+            f"<div data-wp-interactive=\"{ability_id}\" data-wp-context='<?php echo esc_attr( $context ); ?>'>\n"
+            f"    <button data-wp-on--click=\"actions.toggle\"><?php echo esc_html__( 'Toggle', '{ns}' ); ?></button>\n"
+            f"    <div data-wp-bind--hidden=\"!context.isOpen\"><?php echo esc_html( '{name}' ); ?></div>\n"
+            f"</div>\n"
+        )
+        files["view.js"] = (
+            f"import {{ store, getContext }} from '@wordpress/interactivity';\n\n"
+            f"store( '{ability_id}', {{\n"
+            f"    actions: {{\n"
+            f"        toggle() {{\n"
+            f"            const ctx = getContext();\n"
+            f"            ctx.isOpen = ! ctx.isOpen;\n"
+            f"        }},\n"
+            f"    }},\n"
+            f"}} );\n"
+        )
+    elif feature == "block_binding":
+        files[f"{slug}-binding.php"] = (
+            f"<?php\n"
+            f"add_action( 'init', function () {{\n"
+            f"    register_block_bindings_source( '{ability_id}', array(\n"
+            f"        'label'              => __( '{name}', '{ns}' ),\n"
+            f"        'get_value_callback' => function ( array $source_args, $block_instance ) {{\n"
+            f"            $post_id = $block_instance->context['postId'] ?? get_the_ID();\n"
+            f"            $key     = sanitize_key( $source_args['key'] ?? '' );\n"
+            f"            return $key ? get_post_meta( $post_id, $key, true ) : null;\n"
+            f"        }},\n"
+            f"        'uses_context'       => array( 'postId' ),\n"
+            f"    ) );\n"
+            f"}} );\n"
+        )
+    elif feature == "svg_icon_set":
+        files[f"{slug}-icons.php"] = (
+            f"<?php\n"
+            f"add_action( 'init', function () {{\n"
+            f"    if ( function_exists( 'wp_register_icon' ) ) {{\n"
+            f"        wp_register_icon( '{ability_id}', array(\n"
+            f"            'label' => __( '{name}', '{ns}' ),\n"
+            f"            'svg'   => '<svg viewBox=\"0 0 24 24\" xmlns=\"http://www.w3.org/2000/svg\"><circle cx=\"12\" cy=\"12\" r=\"9\"/></svg>',\n"
+            f"        ) );\n"
+            f"    }}\n"
+            f"}} );\n"
+        )
+    elif feature == "secrets_config":
+        files[f"{slug}-secrets.php"] = (
+            f"<?php\n"
+            f"function {php_prefix}_get_secret( string $key_name ): string {{\n"
+            f"    if ( function_exists( 'wp_get_secret' ) ) {{\n"
+            f"        $val = wp_get_secret( $key_name );\n"
+            f"        if ( is_string( $val ) && '' !== $val ) {{\n"
+            f"            return $val;\n"
+            f"        }}\n"
+            f"    }}\n"
+            f"    $env = getenv( strtoupper( $key_name ) );\n"
+            f"    return is_string( $env ) ? $env : '';\n"
+            f"}}\n"
+        )
+    else:
+        return {"status": "error", "message": f"Unsupported feature: {feature}"}
+
+    written_files: List[str] = []
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
+        for rel_name, content in files.items():
+            dest = os.path.join(output_dir, rel_name)
+            with open(dest, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            written_files.append(dest)
+
+    return {
+        "status": "success",
+        "feature": feature,
+        "identifier": ability_id,
+        "files": files,
+        "written_files": written_files,
+    }
     
     
 # WordPress Database Operations
@@ -2597,8 +2732,8 @@ def manage_plugins(wp_path: str, action: str, plugin_name: str) -> bool:
         if action not in valid_actions:
             raise ValueError(f"Invalid action. Must be one of {valid_actions}")
         
-        command = f"wp plugin {action} {plugin_name}"
-        result = subprocess.run(command, shell=True, cwd=wp_path, capture_output=True, text=True)
+        cmd = ["wp", "plugin", action, str(plugin_name)]
+        result = subprocess.run(cmd, shell=False, cwd=wp_path, capture_output=True, text=True, timeout=120)
         return result.returncode == 0
     except Exception as e:
         logging.error(f"Plugin management error: {str(e)}")
@@ -2646,13 +2781,21 @@ def optimize_performance(wp_path: str) -> Dict[str, Any]:
     
     try:
         # Enable caching
-        cache_command = "wp plugin install wp-super-cache --activate"
-        result = subprocess.run(cache_command, shell=True, cwd=wp_path)
+        result = subprocess.run(
+            ["wp", "plugin", "install", "wp-super-cache", "--activate"],
+            shell=False,
+            cwd=wp_path,
+            timeout=120,
+        )
         optimization_results['cache_enabled'] = result.returncode == 0
         
         # Optimize database
-        db_command = "wp db optimize"
-        result = subprocess.run(db_command, shell=True, cwd=wp_path)
+        result = subprocess.run(
+            ["wp", "db", "optimize"],
+            shell=False,
+            cwd=wp_path,
+            timeout=120,
+        )
         optimization_results['db_optimized'] = result.returncode == 0
         
         return optimization_results
@@ -2856,17 +2999,33 @@ add_action('rest_api_init', 'register_custom_endpoints');
 import subprocess
 import tempfile
 import os
-from selenium import webdriver
-from selenium.webdriver.chrome.service import Service
-from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
-from selenium.common.exceptions import TimeoutException, WebDriverException
-from webdriver_manager.chrome import ChromeDriverManager
-from bs4 import BeautifulSoup
+try:
+    from selenium import webdriver
+    from selenium.webdriver.chrome.service import Service
+    from selenium.webdriver.chrome.options import Options
+    from selenium.webdriver.common.by import By
+    from selenium.webdriver.support.ui import WebDriverWait
+    from selenium.webdriver.support import expected_conditions as EC
+    from selenium.common.exceptions import TimeoutException, WebDriverException
+    from webdriver_manager.chrome import ChromeDriverManager
+    SELENIUM_AVAILABLE = True
+except ImportError:
+    webdriver = Service = Options = By = WebDriverWait = EC = None
+    TimeoutException = WebDriverException = Exception
+    ChromeDriverManager = None
+    SELENIUM_AVAILABLE = False
+
+try:
+    from bs4 import BeautifulSoup
+except ImportError:
+    BeautifulSoup = None
+
 import requests
-import php
+
+try:
+    import php
+except ImportError:
+    php = None
 import logging
 from typing import Dict, Any, Optional, Tuple, List
 
@@ -3171,10 +3330,6 @@ from mysql.connector import pooling
 import logging
 from typing import Optional, Dict, List, Any, Union
 from contextlib import contextmanager
-import json
-import os
-from datetime import datetime
-import asyncio
 
 class WordPressDBManager:
     """
@@ -3260,26 +3415,32 @@ class WordPressDBManager:
         Returns:
             Path to the backup file
         """
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        timestamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d_%H%M%S')
         backup_file = os.path.join(backup_path, f"wp_backup_{timestamp}.sql")
         
         try:
             os.makedirs(backup_path, exist_ok=True)
             
-            # Build mysqldump command
-            command = (
-                f"mysqldump -h {self.config['host']} -u {self.config['user']} "
-                f"-p{self.config['password']} {self.config['database']} > {backup_file}"
-            )
+            # Pass password via MYSQL_PWD env var rather than CLI arg to avoid credential exposure
+            env = os.environ.copy()
+            env["MYSQL_PWD"] = str(self.config['password'])
             
-            # Execute mysqldump
-            result = await asyncio.create_subprocess_shell(
-                command,
-                shell=True,
-                check=True
+            # Execute mysqldump without shell and write stdout directly to backup file
+            proc = await asyncio.create_subprocess_exec(
+                "mysqldump",
+                "-h", str(self.config['host']),
+                "-u", str(self.config['user']),
+                str(self.config['database']),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=env,
             )
-            if result.returncode != 0:
-                raise Exception("Database backup failed")
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=300)
+            if proc.returncode != 0:
+                raise RuntimeError(f"Database backup failed: {stderr.decode(errors='replace')}")
+            
+            with open(backup_file, "wb") as f:
+                f.write(stdout)
                 
             logging.info(f"Database backup created: {backup_file}")
             return backup_file
@@ -3438,21 +3599,29 @@ class WordPressInstaller:
     def __init__(self, config: WordPressConfig):
         self.config = config
         
-    async def run_wp_cli(self, command: str) -> Tuple[bool, str]:
-        """Execute a WP-CLI command and return success status and output."""
+    async def run_wp_cli(self, command: str, timeout: int = 120) -> Tuple[bool, str]:
+        """Execute a WP-CLI command without shell interpolation and return success status and output."""
         try:
-            result = await asyncio.create_subprocess_shell(
-                f"wp {command}",
-                shell=True,
-                check=True,
-                capture_output=True,
-                text=True,
-                cwd=self.config.path if os.path.exists(self.config.path) else None
+            args = ["wp", *shlex.split(command)]
+            proc = await asyncio.create_subprocess_exec(
+                *args,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=self.config.path if os.path.exists(self.config.path) else None,
             )
-            return True, result.stdout
-        except subprocess.CalledProcessError as e:
-            logging.error(f"WP-CLI command failed: {e.stderr}")
-            return False, e.stderr
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+            out_text = stdout.decode(errors="replace")
+            err_text = stderr.decode(errors="replace")
+            if proc.returncode != 0:
+                logging.error(f"WP-CLI command failed: {err_text}")
+                return False, err_text
+            return True, out_text
+        except asyncio.TimeoutError:
+            logging.error(f"WP-CLI command timed out after {timeout}s: wp {command}")
+            return False, f"Command timed out after {timeout}s"
+        except (OSError, ValueError) as e:
+            logging.error(f"WP-CLI execution error: {e}")
+            return False, str(e)
 
     async def download_wordpress(self) -> Dict[str, Any]:
         """Step 1: Download WordPress core files."""
@@ -3540,9 +3709,9 @@ async def decide_retry(tool_checker_response, edit_results, tool_input):
             console.print(Panel("No edits were made or an error occurred. Skipping retry.", title="Info", style="bold yellow"))
             return {"retry": False, "files_to_retry": []}
 
-        response = client.messages.create(
-            model=TOOLCHECKERMODEL,
-            max_tokens=1000,
+        response = model_request(
+            model_role="tool",
+            max_tokens=128000,
             system="""You are an AI assistant tasked with deciding whether to retry editing files based on the previous edit results and the AI's response. Respond with a JSON object containing 'retry' (boolean) and 'files_to_retry' (list of file paths).
 
 Example of the expected JSON response:
@@ -3557,16 +3726,7 @@ Only return the JSON object, nothing else. Ensure that the JSON is properly form
             ]
         )
         
-        response_text = response.content[0].text.strip()
-        
-        # Handle list of dicts if necessary
-        if isinstance(response_text, list):
-            response_text = ' '.join(
-                item['text'] if isinstance(item, dict) and 'text' in item else str(item)
-                for item in response_text
-            )
-        elif not isinstance(response_text, str):
-            response_text = str(response_text)
+        response_text = response.text.strip()
         
         try:
             decision = json.loads(response_text)
@@ -3917,7 +4077,28 @@ async def execute_tool(tool_name: str, tool_input: Dict[str, Any]) -> Dict[str, 
         elif tool_name == "create_wordpress_plugin":
             result = create_wordpress_plugin(tool_input["plugin_name"])
         elif tool_name == "validate_wordpress_code":
-            result = validate_wordpress_code(tool_input["code"])        
+            result = validate_wordpress_code(tool_input["code"])
+        elif tool_name == "scaffold_wp_api_feature":
+            result = scaffold_wp_api_feature(
+                tool_input["feature"],
+                tool_input["namespace"],
+                tool_input["name"],
+                tool_input.get("output_dir"),
+            )
+        elif tool_name == "mcp_list_servers":
+            result = mcp_list_servers(tool_input.get("config_path"))
+        elif tool_name == "mcp_list_tools":
+            result = await mcp_list_tools(
+                tool_input["server_name"],
+                tool_input.get("config_path"),
+            )
+        elif tool_name == "mcp_call_tool":
+            result = await mcp_call_tool(
+                tool_input["server_name"],
+                tool_input["tool_name"],
+                tool_input.get("arguments"),
+                tool_input.get("config_path"),
+            )
         elif tool_name == "analyze_wordpress_code":
             result = handle_analyze_wordpress_code(tool_input) # Ensure this handler is defined
         elif tool_name == "analyze_database_queries":
@@ -4245,7 +4426,19 @@ async def handle_wp_db_tools(tool_name: str, tool_input: Dict[str, Any], db_mana
             "is_error": True
         }
 
-async def chat_with_mike(user_input, image_path=None, current_iteration=None, max_iterations=None):
+async def chat_with_mike(user_input, image_path=None, current_iteration=None, max_iterations=None, *, raise_errors=False):
+    try:
+        with llm_scope():
+            return await _chat_turn(user_input, image_path, current_iteration, max_iterations)
+    except (ValueError, APIError) as exc:
+        if raise_errors:
+            raise
+        message = str(exc) if isinstance(exc, ValueError) else "AI request failed. Check the provider, model, and credentials."
+        console.print(Panel(message, title="AI Provider", style="bold red"))
+        return message, False
+
+
+async def _chat_turn(user_input, image_path, current_iteration, max_iterations):
     global conversation_history, automode, main_model_tokens, use_tts, tts_enabled
 
     # Input validation
@@ -4290,87 +4483,34 @@ async def chat_with_mike(user_input, image_path=None, current_iteration=None, ma
     else:
         current_conversation.append({"role": "user", "content": user_input})
 
-    # Filter conversation history to maintain context
-    filtered_conversation_history = []
-    for message in conversation_history:
-        if isinstance(message['content'], list):
-            filtered_content = [
-                content for content in message['content']
-                if content.get('type') != 'tool_result' or (
-                    content.get('type') == 'tool_result' and
-                    not any(keyword in content.get('output', '') for keyword in [
-                        "File contents updated in system prompt",
-                        "File created and added to system prompt",
-                        "has been read and stored in the system prompt"
-                    ])
-                )
-            ]
-            if filtered_content:
-                filtered_conversation_history.append({**message, 'content': filtered_content})
-        else:
-            filtered_conversation_history.append(message)
-
-    # Combine filtered history with current conversation to maintain context
-    messages = filtered_conversation_history + current_conversation
-
-    max_retries = 3
-    retry_delay = 5
-
-    for attempt in range(max_retries):
+    messages = conversation_history + current_conversation
+    system = [
+        {
+            "type": "text",
+            "text": update_system_prompt(current_iteration, max_iterations),
+            "cache_control": {"type": "ephemeral"},
+        },
+        {
+            "type": "text",
+            "text": json.dumps(tools),
+            "cache_control": {"type": "ephemeral"},
+        },
+    ]
+    for attempt in range(3):
         try:
-            # MAINMODEL call with prompt caching
-            response = client.messages.create(
-                model=MAINMODEL,
-                max_tokens=8000,
-                system=[
-                    {
-                        "type": "text",
-                        "text": update_system_prompt(current_iteration, max_iterations),
-                        "cache_control": {"type": "ephemeral"}
-                    },
-                    {
-                        "type": "text",
-                        "text": json.dumps(tools),
-                        "cache_control": {"type": "ephemeral"}
-                    }
-                ],
-                messages=messages,
-                tools=tools,
-                tool_choice={"type": "auto"},
-                extra_headers={"anthropic-beta": "prompt-caching-2024-07-31"}
-            )
-            # Update token usage for MAINMODEL
-            main_model_tokens['input'] += response.usage.input_tokens
-            main_model_tokens['output'] += response.usage.output_tokens
-            main_model_tokens['cache_write'] = response.usage.cache_creation_input_tokens
-            main_model_tokens['cache_read'] = response.usage.cache_read_input_tokens
-            break  # If successful, break out of the retry loop
-        except APIStatusError as e:
-            if e.status_code == 429 and attempt < max_retries - 1:
-                console.print(Panel(f"Rate limit exceeded. Retrying in {retry_delay} seconds... (Attempt {attempt + 1}/{max_retries})", title="API Error", style="bold yellow"))
-                time.sleep(retry_delay)
-                retry_delay *= 2  # Exponential backoff
-            else:
-                console.print(Panel(f"API Error: {str(e)}", title="API Error", style="bold red"))
-                return "I'm sorry, there was an error communicating with the AI. Please try again.", False
-        except APIError as e:
-            console.print(Panel(f"API Error: {str(e)}", title="API Error", style="bold red"))
-            return "I'm sorry, there was an error communicating with the AI. Please try again.", False
-    else:
-        console.print(Panel("Max retries reached. Unable to communicate with the AI.", title="Error", style="bold red"))
-        return "I'm sorry, there was a persistent error communicating with the AI. Please try again later.", False
+            response = model_request(system=system, messages=messages, tools=tools)
+            break
+        except APIStatusError as exc:
+            if exc.status_code != 429 or attempt == 2:
+                raise
+            delay = 5 * 2 ** attempt
+            console.print(Panel(f"AI rate limit reached. Retrying in {delay} seconds.", style="bold yellow"))
+            await asyncio.sleep(delay)
 
-    assistant_response = ""
-    exit_continuation = False
-    tool_uses = []
-
-    for content_block in response.content:
-        if content_block.type == "text":
-            assistant_response += content_block.text
-            if CONTINUATION_EXIT_PHRASE in content_block.text:
-                exit_continuation = True
-        elif content_block.type == "tool_use":
-            tool_uses.append(content_block)
+    record_model_usage(main_model_tokens, response.usage)
+    assistant_response = response.text
+    tool_uses = [block for block in response.content if block["type"] == "tool_use"]
+    messages.append(response.assistant_message())
 
     console.print(Panel(Markdown(assistant_response), title="Mike's Response", title_align="left", border_style="blue", expand=False))
     
@@ -4384,96 +4524,47 @@ async def chat_with_mike(user_input, image_path=None, current_iteration=None, ma
         files_in_context = "No files in context. Read, create, or edit files to add."
     console.print(Panel(files_in_context, title="Files in Context", title_align="left", border_style="white", expand=False))
 
+    tool_results = []
+    edit_retries = []
     for tool_use in tool_uses:
-        tool_name = tool_use.name
-        tool_input = tool_use.input
-        tool_use_id = tool_use.id
+        tool_name = tool_use["name"]
+        tool_input = tool_use["input"]
 
         console.print(Panel(f"Tool Used: {tool_name}", style="green"))
         console.print(Panel(f"Tool Input: {json.dumps(tool_input, indent=2)}", style="green"))
 
-        # Always use execute_tool for all tools
-        tool_result = await execute_tool(tool_name, tool_input)
-
-        if isinstance(tool_result, dict) and tool_result.get("is_error"):
-            console.print(Panel(tool_result["content"], title="Tool Execution Error", style="bold red"))
-            edit_results = []  # Assign empty list due to error
+        if tool_use.get("invalid_arguments"):
+            tool_result = {"is_error": True, "content": "Tool arguments must be a valid JSON object."}
         else:
-            # Assuming tool_result["content"] is a list of results
-            edit_results = tool_result.get("content", [])
-
-        # Prepare the tool_result_content for conversation history
-        tool_result_content = {
-            "type": "text",
-            "text": json.dumps(tool_result) if isinstance(tool_result, (dict, list)) else str(tool_result)
-        }
-
-        current_conversation.append({
-            "role": "assistant",
-            "content": [
-                {
-                    "type": "tool_use",
-                    "id": tool_use_id,
-                    "name": tool_name,
-                    "input": tool_input
-                }
-            ]
+            tool_result = await execute_tool(tool_name, tool_input)
+        is_error = isinstance(tool_result, dict) and bool(tool_result.get("is_error"))
+        if is_error:
+            console.print(Panel(str(tool_result["content"]), title="Tool Execution Error", style="bold red"))
+        tool_results.append({
+            "type": "tool_result",
+            "tool_use_id": tool_use["id"],
+            "content": json.dumps(tool_result, default=str) if isinstance(tool_result, (dict, list)) else str(tool_result),
+            "is_error": is_error,
         })
 
-        current_conversation.append({
-            "role": "user",
-            "content": [
-                {
-                    "type": "tool_result",
-                    "tool_use_id": tool_use_id,
-                    "content": [tool_result_content],
-                    "is_error": tool_result.get("is_error", False) if isinstance(tool_result, dict) else False
-                }
-            ]
-        })
+        if not is_error and tool_name == "edit_and_apply_multiple":
+            edit_retries.append((tool_result.get("content", []), tool_input))
 
-        # Update the file_contents dictionary if applicable
-        if tool_name in ['create_files', 'edit_and_apply_multiple', 'read_multiple_files'] and not (isinstance(tool_result, dict) and tool_result.get("is_error")):
-            if tool_name == 'create_files':
-                for file in tool_input['files']:
-                    if "File created and added to system prompt" in str(tool_result):
-                        file_contents[file['path']] = file['content']
-            elif tool_name == 'edit_and_apply_multiple':
-                edit_results = tool_result if isinstance(tool_result, list) else [tool_result]
-                for result in edit_results:
-                    if isinstance(result, dict) and result.get("status") in ["success", "partial_success"]:
-                        file_contents[result["path"]] = result.get("edited_content", file_contents.get(result["path"], ""))
-            elif tool_name == 'read_multiple_files':
-                # The file_contents dictionary is already updated in the read_multiple_files function
-                pass
-
-        messages = filtered_conversation_history + current_conversation
-
+    if tool_results:
+        messages.append({"role": "user", "content": tool_results})
+        # Keep completed tool calls in context even when the summarizing request fails.
+        conversation_history = messages
         try:
-            tool_response = client.messages.create(
-                model=TOOLCHECKERMODEL,
-                max_tokens=8000,
-                system=update_system_prompt(current_iteration, max_iterations),
-                extra_headers={"anthropic-beta": "max-tokens-3-5-sonnet-2024-07-15"},
-                messages=messages,
-                tools=tools,
-                tool_choice={"type": "auto"}
-            )
-            # Update token usage for tool checker
-            tool_checker_tokens['input'] += tool_response.usage.input_tokens
-            tool_checker_tokens['output'] += tool_response.usage.output_tokens
-
-            tool_checker_response = ""
-            for tool_content_block in tool_response.content:
-                if tool_content_block.type == "text":
-                    tool_checker_response += tool_content_block.text
+            tool_response = model_request(system=system, messages=messages)
+            record_model_usage(tool_checker_tokens, tool_response.usage)
+            messages.append(tool_response.assistant_message())
+            tool_checker_response = tool_response.text
             console.print(Panel(Markdown(tool_checker_response), title="Mike's Response to Tool Result",  title_align="left", border_style="blue", expand=False))
-            if use_tts:
+            if tts_enabled and use_tts:
                 await text_to_speech(tool_checker_response)
             assistant_response += "\n\n" + tool_checker_response
 
-            # If the tool was edit_and_apply_multiple, let the AI decide whether to retry
-            if tool_name == 'edit_and_apply_multiple':
+            for edit_results, tool_input in edit_retries:
                 retry_decision = await decide_retry(tool_checker_response, edit_results, tool_input)
                 if retry_decision["retry"] and retry_decision['files_to_retry']:
                     console.print(Panel(f"AI has decided to retry editing for files: {', '.join(retry_decision['files_to_retry'])}", style="yellow"))
@@ -4496,20 +4587,17 @@ async def chat_with_mike(user_input, image_path=None, current_iteration=None, ma
                 else:
                     console.print(Panel("Mike has decided not to retry editing", style="green"))
 
-        except APIError as e:
-            error_message = f"Error in tool response: {str(e)}"
+        except APIError:
+            error_message = "The tools ran, but the AI request to summarize their results failed."
             console.print(Panel(error_message, title="Error", style="bold red"))
             assistant_response += f"\n\n{error_message}"
 
-    if assistant_response:
-        current_conversation.append({"role": "assistant", "content": assistant_response})
-
-    conversation_history = messages + [{"role": "assistant", "content": assistant_response}]
+    conversation_history = messages
 
     # Display token usage at the end
     display_token_usage()
 
-    return assistant_response, exit_continuation
+    return assistant_response, CONTINUATION_EXIT_PHRASE in assistant_response
 
 def reset_code_editor_memory():
     global code_editor_memory
@@ -4518,103 +4606,35 @@ def reset_code_editor_memory():
 
 
 def reset_conversation():
-    global conversation_history, main_model_tokens, tool_checker_tokens, code_editor_tokens, code_execution_tokens, file_contents, code_editor_files
-    conversation_history = []
-    main_model_tokens = {'input': 0, 'output': 0}
-    tool_checker_tokens = {'input': 0, 'output': 0}
-    code_editor_tokens = {'input': 0, 'output': 0}
-    code_execution_tokens = {'input': 0, 'output': 0}
-    file_contents = {}
-    code_editor_files = set()
-    reset_code_editor_memory()
-    console.print(Panel("Conversation history, token counts, file contents, code editor memory, and code editor files have been reset.", title="Reset", style="bold green"))
+    clear_agent_context()
+    console.print(Panel("Conversation, file context, and token counts reset.", title="Reset", style="bold green"))
     display_token_usage()
+
+
+def record_model_usage(tokens, usage):
+    tokens["input"] += usage.input_tokens or 0
+    tokens["output"] += usage.output_tokens or 0
+    tokens["cache_write"] += usage.cache_creation_input_tokens or 0
+    tokens["cache_read"] += usage.cache_read_input_tokens or 0
+
 
 def display_token_usage():
     from rich.table import Table
-    from rich.panel import Panel
-    from rich.box import ROUNDED
 
-    table = Table(box=ROUNDED)
-    table.add_column("Model", style="cyan")
-    table.add_column("Input", style="magenta")
-    table.add_column("Output", style="magenta")
-    table.add_column("Cache Write", style="blue")
-    table.add_column("Cache Read", style="blue")
-    table.add_column("Total", style="green")
-    table.add_column(f"% of Context ({MAX_CONTEXT_TOKENS:,})", style="yellow")
-    table.add_column("Cost ($)", style="red")
-
-    model_costs = {
-        "Main Model": {"input": 3.00, "output": 15.00, "cache_write": 3.75, "cache_read": 0.30, "has_context": True},
-        "Tool Checker": {"input": 3.00, "output": 15.00, "cache_write": 3.75, "cache_read": 0.30, "has_context": False},
-        "Code Editor": {"input": 3.00, "output": 15.00, "cache_write": 3.75, "cache_read": 0.30, "has_context": True},
-        "Code Execution": {"input": 3.00, "output": 15.00, "cache_write": 3.75, "cache_read": 0.30, "has_context": False}
-        
-    }
-
-    total_input = 0
-    total_output = 0
-    total_cache_write = 0
-    total_cache_read = 0
-    total_cost = 0
-    total_context_tokens = 0
-
-    for model, tokens in [("Main Model", main_model_tokens),
-                          ("Tool Checker", tool_checker_tokens),
-                          ("Code Editor", code_editor_tokens),
-                          ("Code Execution", code_execution_tokens)]:
-        input_tokens = tokens['input']
-        output_tokens = tokens['output']
-        cache_write_tokens = tokens['cache_write']
-        cache_read_tokens = tokens['cache_read']
-        total_tokens = input_tokens + output_tokens + cache_write_tokens + cache_read_tokens
-
-        total_input += input_tokens
-        total_output += output_tokens
-        total_cache_write += cache_write_tokens
-        total_cache_read += cache_read_tokens
-
-        input_cost = (input_tokens / 1_000_000) * model_costs[model]["input"]
-        output_cost = (output_tokens / 1_000_000) * model_costs[model]["output"]
-        cache_write_cost = (cache_write_tokens / 1_000_000) * model_costs[model]["cache_write"]
-        cache_read_cost = (cache_read_tokens / 1_000_000) * model_costs[model]["cache_read"]
-        model_cost = input_cost + output_cost + cache_write_cost + cache_read_cost
-        total_cost += model_cost
-
-        if model_costs[model]["has_context"]:
-            total_context_tokens += total_tokens
-            percentage = (total_tokens / MAX_CONTEXT_TOKENS) * 100
-        else:
-            percentage = 0
-
-        table.add_row(
-            model,
-            f"{input_tokens:,}",
-            f"{output_tokens:,}",
-            f"{cache_write_tokens:,}",
-            f"{cache_read_tokens:,}",
-            f"{total_tokens:,}",
-            f"{percentage:.2f}%" if model_costs[model]["has_context"] else "Doesn't save context",
-            f"${model_cost:.3f}"
-        )
-
-    grand_total = total_input + total_output + total_cache_write + total_cache_read
-    total_percentage = (total_context_tokens / MAX_CONTEXT_TOKENS) * 100
-
-    table.add_row(
-        "Total",
-        f"{total_input:,}",
-        f"{total_output:,}",
-        f"{total_cache_write:,}",
-        f"{total_cache_read:,}",
-        f"{grand_total:,}",
-        f"{total_percentage:.2f}%",
-        f"${total_cost:.3f}",
-        style="bold"
-    )
-
+    table = Table()
+    columns = ("Input", "Output", "Cache Write", "Cache Read")
+    table.add_column("Model task")
+    for label in columns:
+        table.add_column(label, justify="right")
+    for label, tokens in [
+        ("Chat", main_model_tokens),
+        ("Tool follow-up", tool_checker_tokens),
+        ("WordPress editor", wordpress_editor_tokens),
+        ("Execution analysis", wordpress_analysis_tokens),
+    ]:
+        table.add_row(label, *(f"{tokens.get(key, 0):,}" for key in ("input", "output", "cache_write", "cache_read")))
     console.print(table)
+
 
 async def test_voice_mode():
     global voice_mode
@@ -4669,13 +4689,13 @@ class PerformanceMonitor:
             self.metrics['response_times'].append({
                 'operation': operation,
                 'duration': end_time - start_time,
-                'timestamp': datetime.now()
+                'timestamp': datetime.datetime.now(datetime.timezone.utc)
             })
             
             self.metrics['memory_usage'].append({
                 'operation': operation,
                 'memory_used': end_memory - start_memory,
-                'timestamp': datetime.now()
+                'timestamp': datetime.datetime.now(datetime.timezone.utc)
             })
     
     def get_performance_report(self) -> Dict[str, Any]:
@@ -4771,7 +4791,14 @@ class SecurityValidator:
 
 async def main():
     global automode, conversation_history, use_tts, tts_enabled, php_executor, php_available
-    console.print(Panel("Welcome to the Claude 4 WordPress Engineer Chat with Multi-Agent, Image, Voice, and Text-to-Speech Support!", title="Welcome", style="bold green"))
+    console.print(Panel("Welcome to WordPress Engineer", title="Welcome", style="bold green"))
+    try:
+        config = environment_config()
+        provider = "Anthropic" if config.provider == "anthropic" else "OpenAI-compatible"
+        status = "" if config.ready else " (API key required)"
+        console.print(f"AI provider: {provider} / {config.model}{status}")
+    except ValueError as exc:
+        console.print(f"AI configuration: {exc}", style="yellow")
     
     # General commands section
     console.print(Panel("General Commands:", style="bold blue"))

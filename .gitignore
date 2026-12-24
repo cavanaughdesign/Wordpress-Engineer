@@ -2,3 +2,17 @@
 __pycache__/
 *.py[cod]
 *$py.class
+.pytest_cache/
+.ruff_cache/
+
+# Local environment & secrets
+.env
+.env.*
+!.env.example
+mcp_servers.json
+
+# Runtime artifacts & caches
+.cache/
+.review/
+web/uploads/
+wp-content/themes/test-theme/

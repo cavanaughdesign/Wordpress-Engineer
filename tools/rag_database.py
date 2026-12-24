@@ -7,7 +7,6 @@ import time
 from typing import Dict, List, Optional, Any, Union
 from pathlib import Path
 import sqlite3
-import pickle
 import hashlib
 
 from rich.console import Console
@@ -175,7 +174,7 @@ class RAGDatabase:
         
         try:
             embedding = self.embedding_model.encode(text)
-            return pickle.dumps(embedding)
+            return json.dumps(embedding.tolist()).encode("utf-8")
         except Exception as e:
             self.logger.error(f"Error generating embedding: {str(e)}")
             return None
@@ -185,8 +184,8 @@ class RAGDatabase:
         Compute cosine similarity between two embeddings.
         
         Args:
-            embedding1: First embedding
-            embedding2: Second embedding
+            embedding1: First embedding (JSON-encoded float array)
+            embedding2: Second embedding (JSON-encoded float array)
             
         Returns:
             Similarity score (0-1)
@@ -195,8 +194,8 @@ class RAGDatabase:
             return 0.0
         
         try:
-            vec1 = pickle.loads(embedding1)
-            vec2 = pickle.loads(embedding2)
+            vec1 = np.asarray(json.loads(embedding1.decode("utf-8")), dtype=np.float32)
+            vec2 = np.asarray(json.loads(embedding2.decode("utf-8")), dtype=np.float32)
             
             # Compute cosine similarity
             dot_product = np.dot(vec1, vec2)
