@@ -206,31 +206,21 @@ async def validate_code_real(code, code_type="php"):
 # ================================
 # ROUTES - Web Interface
 # ================================
-#
-# PRODUCTION ROUTING EXPLAINED:
-# -----------------------------
-# / (root)          → index.html + base_fixed.html (THE WORKING VERSION)
-# /original         → index.html + base.html (original version for comparison)
-#
-# TEMPLATE FILES:
-# - index.html extends base_fixed.html (PRODUCTION - FULLY WORKING)
-# - index.html extends base.html (ORIGINAL - may have issues)
-#
-# FOR PRODUCTION: Always use the root / route
+# Both / and /original render index.html (which extends base.html).
 # ================================
 
 
 @app.route("/")
 def index():
-    """Main production interface - uses the fixed, working version"""
+    """Main production interface"""
     return render_template("index.html", title="WordPress Engineer Web Interface")
 
 
 @app.route("/original")
 def index_original():
-    """Original version for comparison/debugging only"""
+    """Legacy route alias rendering the same index.html interface"""
     return render_template(
-        "index.html", title="WordPress Engineer - Original Version (Debug)"
+        "index.html", title="WordPress Engineer Web Interface"
     )
 
 
