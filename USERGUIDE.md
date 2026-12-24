@@ -1,6 +1,6 @@
 # WordPress Engineer AI Agent User Guide
 
-This guide provides detailed instructions on how to set up and use the WordPress Engineer AI Agent.
+This guide covers WordPress Engineer v2.0.0. See the [changelog](CHANGELOG.md) for release and upgrade details.
 
 ## Table of Contents
 
@@ -27,8 +27,8 @@ Before you begin, ensure you have the following installed:
 1. **Clone the repository:**
 
     ```bash
-    git clone https://github.com/your-repo/wordpress-engineer-agent.git
-    cd wordpress-engineer-agent
+    git clone --branch v2.0.0 https://github.com/cavanaughdesign/Wordpress-Engineer.git
+    cd Wordpress-Engineer
     ```
 
 2. **Set up a Python virtual environment:**
@@ -99,11 +99,10 @@ Examples:
 
 ### Web Interface
 
-The web interface provides a graphical user interface (GUI) for interacting with the WordPress Engineer AI Agent. To start the web interface, navigate to the `web` directory and run the `app.py` script:
+Start the web interface from the repository root.
 
 ```bash
-cd web
-python app.py
+python web/app.py
 ```
 
 Then, open your web browser and navigate to `http://127.0.0.1:5000`.

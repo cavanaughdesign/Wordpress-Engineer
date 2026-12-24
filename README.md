@@ -15,6 +15,12 @@
 
 </div>
 
+## WordPress Engineer v2.0.0
+
+This release adds model selection to the CLI and web app. Use native Anthropic or connect an OpenAI-compatible endpoint such as OpenAI, OpenRouter, Gemini, Ollama, or LM Studio. It also adds an optional MCP client and expands WordPress API scaffolding and knowledgebase coverage.
+
+See the [changelog](CHANGELOG.md) and the [GitHub release](https://github.com/cavanaughdesign/Wordpress-Engineer/releases/tag/v2.0.0) for details. To select a provider, see [Model Configuration](#model-configuration).
+
 ---
 
 ## 🌟 **WORLD'S FIRST**: Autonomous WordPress AI Engineer
@@ -293,8 +299,8 @@ This isn't just an incremental improvement - it's a **complete paradigm shift** 
 
 ```cmd
 # Clone the repository
-git clone https://github.com/your-repo/wordpress-engineer.git
-cd wordpress-engineer
+git clone --branch v2.0.0 https://github.com/cavanaughdesign/Wordpress-Engineer.git
+cd Wordpress-Engineer
 
 # Run the automated installer
 install.bat
@@ -308,8 +314,8 @@ launch.bat
 1. **Clone and Setup:**
 
    ```bash
-   git clone https://github.com/your-repo/wordpress-engineer.git
-   cd wordpress-engineer
+   git clone --branch v2.0.0 https://github.com/cavanaughdesign/Wordpress-Engineer.git
+   cd Wordpress-Engineer
    ```
 
 2. **Create Virtual Environment:**
@@ -1127,7 +1133,7 @@ This project is licensed under the MIT License. See the [LICENSE](LICENSE) file 
 
 ### Getting Help
 
-- **GitHub Issues**: Report bugs and request features at [GitHub Issues](https://github.com/your-repo/wordpress-engineer/issues)
+- Report bugs and request features on [GitHub Issues](https://github.com/cavanaughdesign/Wordpress-Engineer/issues).
 - **Documentation**: Check the `USERGUIDE.md` for detailed usage instructions
 - **Community**: Join our discussions in GitHub Discussions
 
