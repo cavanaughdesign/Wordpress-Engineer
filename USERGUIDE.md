@@ -62,7 +62,10 @@ Before you begin, ensure you have the following installed:
 
 - **AI provider.** Use native Anthropic or an OpenAI-compatible endpoint with OpenAI, OpenRouter, Gemini, Ollama, LM Studio, or another provider. The CLI reads `LLM_PROVIDER`, `MAINMODEL`, and the endpoint and key variables from [.env.example](.env.example). In the local web app, open **Settings → API Configuration** to save the provider and model. Browser-entered keys use the operating system's credential store. See [Model Configuration](README.md#model-configuration) for endpoint examples.
 - **WordPress Path:** Ensure the agent is configured with the correct path to your WordPress installation. This is often done via an environment variable or a configuration file.
-- **RAG Database:** The agent uses a RAG database for WordPress knowledge. This database will be initialized automatically on first run. You may need to import documentation or code snippets into it.
+- **RAG Database:** The agent uses a SQLite RAG database stored at `data/wp_knowledge.db` (configurable via `RAG_DB_PATH`). Run `python tools/seed_wp_updates.py` (idempotent) to seed WordPress 6.7–7.2 release notes and modern API code snippets.
+- **Optional MCP Client:** To connect external Model Context Protocol (MCP) servers (such as a WordPress 7.0+ Abilities API adapter over `streamable_http`, or local `stdio` servers), copy `mcp_servers.example.json` to `mcp_servers.json` (gitignored). Use `${ENV_VAR}` placeholders for tokens, restrict callable tools with `allowed_tools`, and configure `timeout` (defaults to `30s`). You can also override the config location with `MCP_CONFIG_PATH`.
+- **Token Limits:** `MAX_OUTPUT_TOKENS` defaults to `16000` (safe for non-streaming Anthropic SDK requests; values above ~21,333 require streaming). `MAX_CONTEXT_TOKENS` is documented at `1000000` for modern flagship models.
+- **Web Server Security:** By default, `web/app.py` binds to `127.0.0.1:5000` (`FLASK_HOST`, `FLASK_PORT`). Set `FLASK_SECRET_KEY` explicitly for production. Provider settings at `GET`/`PUT /api/settings/ai` accept edits only from direct loopback requests with a matching `Origin` header.
 
 ## 4. Usage
 
@@ -127,6 +130,10 @@ The agent has access to various tools to perform tasks. You can typically descri
 - Running shell commands (with necessary precautions).
 - Performing web searches.
 - Managing the file system (creating, deleting, and moving files and folders).
+- Scaffolding modern WordPress 6.7–7.2 API patterns via `scaffold_wp_api_feature` (`abilities_api`, `interactivity_block`, `block_binding`, `svg_icon_set`, `secrets_config`).
+- Validating code with WP 7.1/7.2 checks (flags `@emotion/` imports removed in WP 7.2, direct `window.top.document`/`parent.document` access in the always-iframed editor, and hardcoded secrets where the Secrets API should be used).
+- Connecting to configured MCP servers with `mcp_list_servers`, `mcp_list_tools`, and `mcp_call_tool` (status also exposed via `GET /api/status` and `GET /ready`).
+- Checking WordPress 6.7–7.2 release highlights in the web app via `GET /api/wordpress/releases`.
 - Interacting with the user through a web interface.
 
 ## 5. Troubleshooting
@@ -134,7 +141,7 @@ The agent has access to various tools to perform tasks. You can typically descri
 - **API Key Errors:** Ensure your `.env` file is correctly set up with valid API keys.
 - **Dependency Issues:** Make sure all Python dependencies from `requirements.txt` are installed and your virtual environment is active.
 - **WordPress Path:** Double-check that the WordPress installation path provided to the agent is correct.
-- **Database Errors:** If you encounter issues with the RAG database, try deleting the `wp_knowledge.db` file (or whatever you named it) and restarting the agent to re-initialize it.
+- **Database Errors:** If you encounter issues with the RAG database, check `data/wp_knowledge.db` (or the path set in `RAG_DB_PATH`). You can re-seed WP 6.7–7.2 notes anytime with `python tools/seed_wp_updates.py`.
 
 ## 6. Contributing
 

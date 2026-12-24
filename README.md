@@ -7,9 +7,9 @@
 <div align="center">
 
 ![WordPress Engineer AI](https://img.shields.io/badge/AI-Anthropic%20%26%20OpenAI--compatible-blue?style=for-the-badge)
-![WordPress](https://img.shields.io/badge/WordPress-6.4+-blue?style=for-the-badge&logo=wordpress)
+![WordPress](https://img.shields.io/badge/WordPress-6.7--7.2-blue?style=for-the-badge&logo=wordpress)
 ![PHP](https://img.shields.io/badge/PHP-7.4+-777BB4?style=for-the-badge&logo=php)
-![Python](https://img.shields.io/badge/Python-3.8+-3776AB?style=for-the-badge&logo=python)
+![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=for-the-badge&logo=python)
 
 **🎯 One AI Agent. Infinite WordPress Possibilities.**
 
@@ -586,6 +586,13 @@ Help me migrate a WordPress multisite network:
 - `rag_add_wp_function` - Document WordPress functions
 - `rag_export_database` - Export knowledge base
 
+#### Modern WordPress & MCP Client Tools
+
+- `scaffold_wp_api_feature` - Scaffold WP 6.7–7.2 API patterns (`abilities_api`, `interactivity_block`, `block_binding`, `svg_icon_set`, `secrets_config`)
+- `mcp_list_servers` - List configured MCP servers with secrets redacted
+- `mcp_list_tools` - Discover allowed tools exposed by a configured MCP server
+- `mcp_call_tool` - Invoke an allowed MCP tool with explicit timeout enforcement
+
 #### Web Integration Tools
 
 - `tavily_search` - Search the web for current information
@@ -816,7 +823,7 @@ To connect WordPress Engineer to external **Model Context Protocol (MCP)** serve
 
 ### Web Server Security Defaults
 
-By default, `web/app.py` binds to loopback (`FLASK_HOST=127.0.0.1`, `FLASK_PORT=5000`) to avoid exposing unauthenticated local tooling on the LAN. Set `FLASK_SECRET_KEY` explicitly in production (otherwise an ephemeral random key is generated per process). Liveness is exposed at `GET /health` and dependency readiness at `GET /ready`.
+By default, `web/app.py` binds to loopback (`FLASK_HOST=127.0.0.1`, `FLASK_PORT=5000`) to avoid exposing unauthenticated local tooling on the LAN. Set `FLASK_SECRET_KEY` explicitly in production (otherwise an ephemeral random key is generated per process). Liveness is exposed at `GET /health` and dependency readiness at `GET /ready`. Local AI provider settings are managed via `GET`/`PUT /api/settings/ai`, restricted to direct loopback requests with matching `Origin` headers.
 
 ### Advanced Configuration
 
